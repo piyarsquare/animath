@@ -3,8 +3,6 @@ name: Deploy demo
 on:
   push:
     branches: [main]
-  schedule:
-    - cron: '0 6 * * *'   # daily: refresh the control center with other branches' new reports
   workflow_dispatch:
 
 permissions:
