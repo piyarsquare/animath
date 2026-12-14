@@ -28,6 +28,7 @@ const CountingTheWays = React.lazy(() => import('./animations/CountingTheWays/Co
 const DivisionBells = React.lazy(() => import('./animations/DivisionBells/DivisionBells'));
 
 const GardenWalk = React.lazy(() => import('./animations/GardenWalk/GardenWalk'));
+const LocalSurgery = React.lazy(() => import('./animations/LocalSurgery/LocalSurgery'));
 
 const routes: Record<string, React.ComponentType> = {
   '/complex-particles': App,
@@ -51,6 +52,7 @@ const routes: Record<string, React.ComponentType> = {
   '/counting-the-ways': CountingTheWays,
   '/division-bells': DivisionBells,
   '/garden': GardenWalk,
+  '/local-surgery': LocalSurgery,
 };
 
 function getHash(): string {

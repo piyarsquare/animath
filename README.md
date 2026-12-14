@@ -23,6 +23,7 @@ reachable directly by hash route.
 12. **[Counting the Ways](https://piyarsquare.github.io/animath/#/counting-the-ways)** – why does a Bessel function show up when you take the difference of two Poisson counts? A narrated *Play* tutorial builds the whole (gains, losses) grid and sums one diagonal to reveal the scary `I_{|k|}` as a plain sum — the Skellam distribution demystified — with rates you can set directly or from a length law, plus a cataloged Lab that recovers the rates from synthetic samples.
 13. **[Division Bells](https://piyarsquare.github.io/animath/#/division-bells)** – two facing bell curves P and Q on the plane: drag their means and reshape their covariance ellipses, and watch how far apart they really are by two lenses at once — **Mahalanobis separation** (the gap between the means in units of spread) and **Kullback–Leibler divergence** (asymmetric, information-theoretic). Match the two shapes and KL collapses exactly to ½·d_M²; make them differ and the covariance term switches on and KL turns asymmetric.
 14. **[Number Planes Notebook](https://piyarsquare.github.io/animath/#/garden)**: a three-stop walk through multiplication, the dual-number derivative of a square, and the graph/map of z². Enter anywhere, change the numbers, and return to your experiments.
+15. **[Local Surgery](https://piyarsquare.github.io/animath/#/local-surgery)** – an ordinary flat courtyard with a localized topological surgery inside a central stone chamber: feel the smooth throat constrict as you pass through and step out into a mirror-reversed world, testable with chiral landmarks and placeable F-markers.
 
 ---
 
@@ -152,6 +153,7 @@ src/
 │   ├── PolygonWorlds/      # walk every closed surface from one glued polygon
 │   └── CountingTheWays/    # Skellam = difference of two Poissons; the Bessel function as a diagonal sum (skellam.ts)
 │   └── GardenWalk/        # three-stop notebook route into the connected garden
+│   └── LocalSurgery/      # localized spatial anomalies in flat ℝ³ (geodesic ray-traced smooth wormhole chamber)
 │
 ├── components/             # shared app-side UI
 │   ├── ParticleViewerShell # turnkey workspace assembly for the particle viewers

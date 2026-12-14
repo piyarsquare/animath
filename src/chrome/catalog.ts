@@ -42,6 +42,7 @@ const META: Record<string, { cat: Category; kind: PreviewKind; storeroom?: boole
   '/counting-the-ways': { cat: 'Algorithm', kind: 'skellam' },
   '/division-bells': { cat: 'Algorithm', kind: 'divergence', storeroom: true },
   '/garden': { cat: 'Complex', kind: 'plane' },
+  '/local-surgery': { cat: 'Dynamics', kind: 'solid' },
 };
 
 export const CARDS: AppCard[] = apps

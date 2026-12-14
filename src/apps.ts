@@ -108,4 +108,10 @@ export const apps: AppDescriptor[] = [
     icon: '▤',
     blurb: 'Follow one square through multiplication, a dual-number derivative, and a complex graph and map. Three stops, with room to wander.',
   },
+  {
+    hash: '/local-surgery',
+    name: 'Local Surgery',
+    icon: '◎',
+    blurb: 'Walk through a localized topological surgery inside an otherwise ordinary flat courtyard — feel the chamber constrict around you and emerge into a mirror-reversed world.',
+  },
 ];
