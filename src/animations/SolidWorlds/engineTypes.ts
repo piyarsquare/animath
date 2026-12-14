@@ -12,11 +12,16 @@ export interface EngineDeps3 {
 export type TravelMode = 'fly' | 'walk' | 'drive';
 
 /** The interior-decor style of the fundamental room. `diagnostic` is the
- *  original proof-of-the-math scene (landmark props + FRONT/BACK sign); `rooms`
- *  furnishes it with solid architecture — thick walls with doorways placed
- *  inside the domain (so rooms cross the seams) and a spiral stair threading the
- *  vertical gluing (so its chirality flips/rotates per world). */
+ *  proof-of-the-math scene (landmark props + FRONT/BACK sign); `rooms`
+ *  furnishes it with solid architecture — off-center archways, fireplace,
+ *  chandelier, bookshelf with glass Klein bottle, desk + lamp, and real
+ *  cell-space candlelight shadows. */
 export type DecorMode = 'diagnostic' | 'rooms';
+
+/** Rendering detail tier (Draft → Ultra); mirrors menorah-generator's quality ladder. */
+export type QualityLevel = 0 | 1 | 2 | 3;
+
+export const QUALITY_LABELS: readonly string[] = ['Draft', 'Standard', 'High', 'Ultra'];
 
 export interface FrameInput3 {
   dt: number;
@@ -80,7 +85,7 @@ export interface SolidEngine {
   setCutFrac(f: number): void;
   /** Rooms-decor wall opacity, 0.3 (faint) … 1 (opaque). */
   setWallOpacity(o: number): void;
-  /** Show/hide the floor plane + grid. */
+  /** Show/hide the floor plane + grid (or planked floor/ceiling in Rooms mode). */
   setFloor(on: boolean): void;
   /** Show/hide the per-face gluing labels. */
   setLabels(on: boolean): void;
@@ -88,8 +93,18 @@ export interface SolidEngine {
   setCorners(on: boolean): void;
   /** Show/hide the cube-edge seams (the grid framework). */
   setSeams(on: boolean): void;
-  /** Switch the interior-decor style (diagnostic ↔ lived-seams). */
+  /** Switch the interior-decor style (diagnostic ↔ rooms). */
   setDecorMode(mode: DecorMode): void;
+  /** Architectural focal length in 35mm equivalent (20..60 mm). */
+  setLensMm(mm: number): void;
+  /** Detail quality tier (0 Draft … 3 Ultra). */
+  setQuality(q: QualityLevel): void;
+  /** Candle & hearth shadow strength (0..1). */
+  setShadowStrength(s: number): void;
+  /** Candle & fireplace flame brightness multiplier (0..2). */
+  setFlameBrightness(f: number): void;
+  /** Exposure multiplier (0.6..1.8). */
+  setExposure(e: number): void;
   /** Return the walker to the cube center, frame upright, holonomy cleared. */
   recenter(): void;
   /** Debug-pose harness only: place the walker at cube position (u,v,w ∈ −1..1),
@@ -107,3 +122,4 @@ export const DEFAULT_ROOM_SIZE = 11;
 // the hall-of-mirrors density that buried the decor at 4. The slider still goes
 // to 10 for the deep-tunnel look.
 export const DEFAULT_COVER_DEPTH = 1;
+export const DEFAULT_LENS_MM = 32;

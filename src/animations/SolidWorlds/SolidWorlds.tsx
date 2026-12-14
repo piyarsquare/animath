@@ -4,41 +4,54 @@ import Canvas3D from '@/components/Canvas3D';
 import Workspace from '../../chrome/workspace/Workspace';
 import type { ActionDef, LayoutDef, SectionDef, ViewDef } from '../../chrome/workspace/types';
 import { usePhone } from '../../chrome/usePhone';
-import { useThemeId, useThemeModeId, resolveScheme } from '../../chrome/skins';
+import { useThemeId, useThemeModeId } from '../../chrome/skins';
 import { setRoomPalette, type RoomPalette } from './decor/rooms';
-
-/** Read the room decor's theme palette from the live tokens (theming v2): walls
- *  keep their X-warm/Y-green/Z-blue cue but in the data hues (blended toward a
- *  neutral so they stay faint); wood/stone/metal → neutrals; frame + knobs →
- *  accent; book spines → the data palette; the Klein ornament → counter-accent.
- *  Emissive light/fire stays physically warm (handled in rooms.ts). */
-function readRoomPalette(): RoomPalette {
-  const cs = getComputedStyle(document.documentElement);
-  const C = (n: string, f: number) => { const v = cs.getPropertyValue(n).trim(); return v ? new THREE.Color(v).getHex() : f; };
-  const mix = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
-  const d = (k: number, f: number) => C(`--data-${k}`, f);
-  const dim = C('--dim', 0x9a9088), dim2 = C('--dim-2', 0x4a3320), fg = C('--fg', 0xeee3c0), bg = C('--viz-bg', 0x171210);
-  return {
-    wallX: mix(d(5, 0x6f5a54), dim2, 0.5), wallY: mix(d(3, 0x566b5d), dim2, 0.5), wallZ: mix(d(1, 0x556071), dim2, 0.5),
-    wood: dim2, woodDark: mix(dim2, 0x000000, 0.35), stone: dim, darkBack: mix(bg, 0x000000, 0.3),
-    gold: C('--accent', 0xb0904a), metal: dim, candle: fg, pot: d(5, 0x9a5a3e), leaf: d(3, 0x3f7d44), klein: C('--accent-2', 0x9fd9e6),
-    books: [d(1, 0x9c3b34), d(2, 0x3a6ea5), d(3, 0x4f8a4f), d(4, 0xb0904a), d(6, 0x6b4a8a), d(7, 0x7a5a3a)],
-  };
-}
-import { Slider, Select, Pills, Checkbox } from '../../components/ControlPanel';
+import { Slider, Select, Pills, Checkbox, Note } from '../../components/ControlPanel';
 import { usePersistentState } from '../../lib/usePersistentState';
 import { SOLID_WORLDS, DEFAULT_WORLD_ID, worldById } from './worlds';
 import { analyzeSolid, AxisAnalysis } from './solidSchema';
-import { LOOKS } from './looks';
+import { LOOKS, findLook, autoLookForTheme } from './looks';
 import { makeCoverEngine } from './coverEngine';
 import {
   EngineDeps3, SolidEngine, ChiralityState, SolidMapState, TravelMode, DecorMode,
-  DEFAULT_ROOM_SIZE, DEFAULT_COVER_DEPTH,
+  QualityLevel, QUALITY_LABELS, DEFAULT_ROOM_SIZE, DEFAULT_COVER_DEPTH, DEFAULT_LENS_MM,
 } from './engineTypes';
 import DebugPoseHUD from '../../components/DebugPoseHUD';
 import { poseParams, pNum, pStr, hudEnabled, type DebugState } from '../../lib/debugPose';
 import { nearestMarkerDistance } from '../../lib/nearestMarker';
 import explainerText from './EXPLAINER.md?raw';
+import './SolidWorlds.css';
+
+/** Read the room decor's palette: authentic physical materials (warm walnut wood,
+ *  dressed limestone, brass, terracotta, cobalt glaze, aqua glass Klein bottle)
+ *  while X/Y/Z plaster walls keep a faint architectural axis hue cue subtly
+ *  harmonized with the active theme tokens. */
+function readRoomPalette(): RoomPalette {
+  const cs = getComputedStyle(document.documentElement);
+  const C = (n: string, f: number) => {
+    const v = cs.getPropertyValue(n).trim();
+    return v ? new THREE.Color(v).getHex() : f;
+  };
+  const mix = (a: number, b: number, t: number) =>
+    new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+  const d = (k: number, f: number) => C(`--data-${k}`, f);
+  return {
+    wallX: mix(0x886254, d(5, 0x886254), 0.18),
+    wallY: mix(0x567060, d(3, 0x567060), 0.16),
+    wallZ: mix(0x52647c, d(1, 0x52647c), 0.18),
+    wood: 0x764b2a,
+    woodDark: 0x452814,
+    stone: 0x9c9284,
+    darkBack: 0x2a1c15,
+    gold: 0xd9a74a,
+    metal: 0x8d9399,
+    candle: 0xf4ead2,
+    pot: 0xa85538,
+    leaf: 0x3b7640,
+    klein: 0x48c6be,
+    books: [0x9e322b, 0x2c5c8f, 0x3c7548, 0xb88635, 0x674282, 0x7c4e2d],
+  };
+}
 
 const LOOK_SENS = 0.0035;
 const MAX_PITCH = 1.3;
@@ -46,50 +59,107 @@ const CAM_MIN = 1.5, CAM_MAX = 40;
 const clampCam = (d: number) => Math.max(CAM_MIN, Math.min(CAM_MAX, d));
 
 type MoveKey = 'fwd' | 'back' | 'left' | 'right' | 'up' | 'down';
+type QualitySetting = 'auto' | '0' | '1' | '2' | '3';
 
 export default function SolidWorlds() {
   const pk = (f: string) => `solid-worlds:${f}`;
-  // Debug-pose deep link (docs/HEADLESS_WEBGL.md): a hash query can pin the world,
-  // camera and pose so a headless shot reproduces an exact frame. Parsed once; an
-  // explicit URL param wins over the session default. Absent params → today's behavior.
   const bootRef = useRef(poseParams());
   const boot = bootRef.current;
   const bootWorld = pStr(boot, 'world', '');
+  const phone = usePhone();
+
   const [worldId, setWorldId] = useState(() =>
     SOLID_WORLDS.some((w) => w.id === bootWorld) ? bootWorld : DEFAULT_WORLD_ID);
   const [moveSpeed, setMoveSpeed] = usePersistentState(pk('moveSpeed'), 5);
   const [thirdPerson, setThirdPerson] = useState(() => pStr(boot, 'cam', 'third') !== 'first');
   const [mode, setMode] = usePersistentState<TravelMode>(pk('mode'), 'walk');
-  const [trailEnabled, setTrailEnabled] = useState(false); // off by default
+  const [trailEnabled, setTrailEnabled] = useState(false);
   const [camDistance, setCamDistance] = useState(() => {
     const c = pNum(boot, 'camd', NaN);
-    return Number.isFinite(c) ? clampCam(c) : 6;
+    return Number.isFinite(c) ? clampCam(c) : 4.6;
   });
-  // Session-only (not persisted): a quality/perf knob whose default should always
-  // win on load — otherwise a stale stored value hides the hall-of-mirrors depth.
   const [coverDepth, setCoverDepth] = useState(DEFAULT_COVER_DEPTH);
   const [roomSize, setRoomSize] = usePersistentState(pk('roomSize'), DEFAULT_ROOM_SIZE);
   const [fog, setFog] = usePersistentState(pk('fog'), 0.2);
   const [cutGap, setCutGap] = usePersistentState(pk('cutGap'), 0.3);
-  const [wallOpacity, setWallOpacity] = usePersistentState(pk('wallOpacity'), 0.84);
-  const [decorMode, setDecorMode] = usePersistentState<DecorMode>(pk('decorMode'), 'diagnostic');
+  const [wallOpacity, setWallOpacity] = usePersistentState(pk('wallOpacity'), 1.0);
+  // Default to the crafted furnished Rooms view; URL ?decor=diagnostic overrides for testing.
+  const [decorModePref, setDecorModePref] = usePersistentState<DecorMode>(pk('decorMode'), 'rooms');
+  const bootDecor = pStr(boot, 'decor', '');
+  const [decorOverride, setDecorOverride] = useState<DecorMode | null>(() =>
+    bootDecor === 'diagnostic' || bootDecor === 'rooms' ? bootDecor : null);
+  const decorMode: DecorMode = decorOverride ?? decorModePref;
+  const setDecorMode = useCallback((m: DecorMode) => {
+    setDecorOverride(null);
+    setDecorModePref(m);
+  }, [setDecorModePref]);
+
   const [showFloor, setShowFloor] = usePersistentState(pk('floor'), true);
   const [showLabels, setShowLabels] = usePersistentState(pk('labels'), false);
   const [showCorners, setShowCorners] = usePersistentState(pk('corners'), false);
   const [showSeams, setShowSeams] = usePersistentState(pk('seams'), true);
-  // 'auto' ties the sky/lighting to the theme's light/dark mode (theming v2: the
-  // mode IS the time of day). Light → daytime, dark → moonlit; a specific look
-  // still overrides.
   const [look, setLook] = usePersistentState(pk('look'), 'auto');
+  const bootLook = pStr(boot, 'look', '');
+
+  // Lens & Detail controls (adapted from menorah-generator)
+  const [lensMm, setLensMm] = usePersistentState(pk('lensMm'), DEFAULT_LENS_MM);
+  const bootLens = pNum(boot, 'lens', NaN);
+  const effectiveLens = Number.isFinite(bootLens) ? Math.max(20, Math.min(60, bootLens)) : lensMm;
+
+  const [shadowStrength, setShadowStrength] = usePersistentState(pk('shadowStr'), 0.85);
+  const [flameBrightness, setFlameBrightness] = usePersistentState(pk('flameStr'), 1.15);
+  const [exposure, setExposure] = usePersistentState(pk('exposure'), 1.05);
+
+  const bootQual = pNum(boot, 'quality', NaN);
+  const [qualitySetting, setQualitySetting] = usePersistentState<QualitySetting>(pk('quality'), 'auto');
+  const autoCap: QualityLevel = phone ? 1 : 2;
+  const [autoQuality, setAutoQuality] = useState<QualityLevel>(() => autoCap);
+  const resolvedQuality: QualityLevel = Number.isFinite(bootQual)
+    ? (Math.max(0, Math.min(3, Math.round(bootQual))) as QualityLevel)
+    : qualitySetting === 'auto'
+      ? Math.min(autoQuality, autoCap) as QualityLevel
+      : (Number(qualitySetting) as QualityLevel);
+
   const themeId = useThemeId();
   const themeMode = useThemeModeId();
-  const resolvedLook = look === 'auto'
-    ? (resolveScheme(themeId, themeMode) === 'light' ? 'daytime' : 'moonlit')
-    : look;
+  const resolvedLookId = bootLook
+    ? bootLook
+    : look === 'auto'
+      ? autoLookForTheme(themeId, themeMode)
+      : look;
+  const activeLook = useMemo(() => findLook(resolvedLookId), [resolvedLookId]);
+
+  // Page chrome colors derived directly from the active scene look
+  const chromeStyle = useMemo<React.CSSProperties>(() => {
+    const ch = activeLook.chrome;
+    const isLight = ch.scheme === 'light';
+    return {
+      colorScheme: ch.scheme,
+      ['--bg' as string]: ch.bg,
+      ['--viz-bg' as string]: ch.vizBg,
+      ['--panel' as string]: ch.panel,
+      ['--panel-solid' as string]: ch.panelSolid,
+      ['--panel-2' as string]: ch.panel2,
+      ['--fg' as string]: ch.fg,
+      ['--dim' as string]: ch.dim,
+      ['--dim-2' as string]: ch.dim2,
+      ['--accent' as string]: ch.accent,
+      ['--accent-fg' as string]: ch.accentFg,
+      ['--accent-soft' as string]: ch.accentSoft,
+      ['--border' as string]: ch.border,
+      ['--border-strong' as string]: ch.borderStrong,
+      ['--hover' as string]: ch.hover,
+      ['--active' as string]: ch.active,
+      ['--track' as string]: ch.track,
+      // Keep chirality readouts crisp on both dark and light scenes
+      ['--data-1' as string]: isLight ? '#2362c4' : '#64b2ff',
+      ['--data-4' as string]: isLight ? '#b0780c' : '#ffd059',
+      ['--data-6' as string]: isLight ? '#c23468' : '#ff6fa4',
+    };
+  }, [activeLook]);
 
   const spec = worldById(worldId);
   const analysis = useMemo(() => analyzeSolid(spec), [spec]);
-  const phone = usePhone();
 
   const engineRef = useRef<SolidEngine | null>(null);
   const depsRef = useRef<EngineDeps3 | null>(null);
@@ -114,8 +184,15 @@ export default function SolidWorlds() {
   const labelsRef = useRef(showLabels);
   const cornersRef = useRef(showCorners);
   const seamsRef = useRef(showSeams);
-  const lookRef = useRef(resolvedLook);
+  const lookRef = useRef(resolvedLookId);
   const decorRef = useRef(decorMode);
+  const lensRef = useRef(effectiveLens);
+  const qualRef = useRef<QualityLevel>(resolvedQuality);
+  const qualSettingRef = useRef<QualitySetting>(qualitySetting);
+  const autoCapRef = useRef<QualityLevel>(autoCap);
+  const shadowRef = useRef(shadowStrength);
+  const flameRef = useRef(flameBrightness);
+  const exposureRef = useRef(exposure);
 
   const setKey = useCallback((k: MoveKey, v: boolean) => { keysRef.current[k] = v; }, []);
 
@@ -124,22 +201,31 @@ export default function SolidWorlds() {
   }) => {
     const deps: EngineDeps3 = { scene, camera, renderer };
     depsRef.current = deps;
-    setRoomPalette(readRoomPalette());   // theme the decor before the cover builds
+    setRoomPalette(readRoomPalette());
     engineRef.current = makeCoverEngine(deps, worldRef.current, {
-      roomSize: sizeRef.current, coverDepth: depthRef.current,
-      cameraDistance: camDistRef.current, lookId: lookRef.current,
-      fogAmount: fogRef.current, cutFrac: cutGapRef.current, wallOpacity: wallOpacityRef.current, showFloor: floorRef.current,
-      showLabels: labelsRef.current, showCorners: cornersRef.current,
-      showSeams: seamsRef.current, decorMode: decorRef.current,
+      roomSize: sizeRef.current,
+      coverDepth: depthRef.current,
+      cameraDistance: camDistRef.current,
+      lookId: lookRef.current,
+      fogAmount: fogRef.current,
+      cutFrac: cutGapRef.current,
+      wallOpacity: wallOpacityRef.current,
+      showFloor: floorRef.current,
+      showLabels: labelsRef.current,
+      showCorners: cornersRef.current,
+      showSeams: seamsRef.current,
+      decorMode: decorRef.current,
+      lensMm: lensRef.current,
+      quality: qualRef.current,
+      shadowStrength: shadowRef.current,
+      flameBrightness: flameRef.current,
+      exposure: exposureRef.current,
     });
     engineRef.current.setTrailEnabled(trailRef.current);
-    // Debug-pose deep link: ?look= overrides the view engine-level (doesn't clobber
-    // the persisted look); seed the look orientation; drop the walker at the
-    // requested cube position (x,y,z ∈ −1..1 → setPose u,v,w). Read via the ref so
-    // onMount stays dependency-free.
+
     const bp = bootRef.current;
-    const bootLook = pStr(bp, 'look', '');
-    if (bootLook) { lookRef.current = bootLook; engineRef.current.setLook(bootLook); }
+    const bLook = pStr(bp, 'look', '');
+    if (bLook) { lookRef.current = bLook; engineRef.current.setLook(bLook); }
     yawRef.current = pNum(bp, 'yaw', yawRef.current);
     pitchRef.current = pNum(bp, 'pitch', pitchRef.current);
     if (bp.has('x') || bp.has('y') || bp.has('z')) {
@@ -149,8 +235,43 @@ export default function SolidWorlds() {
         w: bp.has('z') ? pNum(bp, 'z', 0) : undefined,
       });
     }
+
+    // Adaptive quality watchdog (ported from menorah-generator's perfTick):
+    // outside headless/initial settle, step down if FPS < ~22 for 2.5s; step up if smooth > 45fps for 4.5s.
+    let emaMs = 16;
+    let slowMs = 0;
+    let fastMs = 0;
+    let lastNow = performance.now();
+    let bootElapsed = 0;
+    const pinnedQual = Number.isFinite(pNum(bp, 'quality', NaN));
+
     clockRef.current.start();
     const animate = () => {
+      const now = performance.now();
+      const frameMs = now - lastNow;
+      lastNow = now;
+      bootElapsed += Math.min(frameMs, 100);
+
+      if (!pinnedQual && qualSettingRef.current === 'auto' && bootElapsed > 4500 && frameMs > 0 && frameMs < 400 && !document.hidden) {
+        emaMs += (frameMs - emaMs) * 0.06;
+        if (emaMs > 45) slowMs += frameMs;
+        else slowMs = Math.max(0, slowMs - 2 * frameMs);
+        if (emaMs < 22) fastMs += frameMs;
+        else fastMs = 0;
+
+        if (slowMs > 2600 && qualRef.current > 0) {
+          slowMs = 0; fastMs = 0; emaMs = 20;
+          const nextQ = (qualRef.current - 1) as QualityLevel;
+          qualRef.current = nextQ;
+          setAutoQuality(nextQ);
+        } else if (fastMs > 4500 && qualRef.current < autoCapRef.current) {
+          fastMs = 0; slowMs = 0;
+          const nextQ = (qualRef.current + 1) as QualityLevel;
+          qualRef.current = nextQ;
+          setAutoQuality(nextQ);
+        }
+      }
+
       const eng = engineRef.current;
       if (eng) {
         const dt = Math.min(0.05, clockRef.current.getDelta());
@@ -160,8 +281,10 @@ export default function SolidWorlds() {
           fwd: (k.fwd ? 1 : 0) - (k.back ? 1 : 0),
           strafe: (k.right ? 1 : 0) - (k.left ? 1 : 0),
           rise: (k.up ? 1 : 0) - (k.down ? 1 : 0),
-          yaw: yawRef.current, pitch: pitchRef.current,
-          moveSpeed: speedRef.current, thirdPerson: thirdRef.current,
+          yaw: yawRef.current,
+          pitch: pitchRef.current,
+          moveSpeed: speedRef.current,
+          thirdPerson: thirdRef.current,
           mode: modeRef.current,
         });
       }
@@ -170,10 +293,6 @@ export default function SolidWorlds() {
     rafRef.current = requestAnimationFrame(animate);
   }, []);
 
-  // Rebuild the engine when the world changes (different gluing / cover). The FIRST
-  // run is skipped: it fires on mount, right after Canvas3D's onMount already built
-  // the engine (children-first effect order) with the boot pose applied — rebuilding
-  // here would be redundant AND would discard a debug-pose deep link's x/y/z position.
   const skipFirstRebuild = useRef(true);
   const prevSpecRef = useRef(spec);
   useEffect(() => {
@@ -183,19 +302,27 @@ export default function SolidWorlds() {
     const deps = depsRef.current;
     if (!deps || !engineRef.current) return;
     if (skipFirstRebuild.current) { skipFirstRebuild.current = false; return; }
-    // This effect also fires for a theme/mode switch (same world, recolored decor).
-    // In that case keep the walker where it stands — capture the cube position before
-    // disposing and restore it after the rebuild — so changing skins doesn't teleport
-    // you to center. A genuine world change still drops the walker fresh.
     const keepPose = worldChanged ? null : engineRef.current.getMapState();
     engineRef.current.dispose();
-    setRoomPalette(readRoomPalette());   // re-theme the decor on a world/skin change
+    setRoomPalette(readRoomPalette());
     engineRef.current = makeCoverEngine(deps, spec, {
-      roomSize: sizeRef.current, coverDepth: depthRef.current,
-      cameraDistance: camDistRef.current, lookId: lookRef.current,
-      fogAmount: fogRef.current, cutFrac: cutGapRef.current, wallOpacity: wallOpacityRef.current, showFloor: floorRef.current,
-      showLabels: labelsRef.current, showCorners: cornersRef.current,
-      showSeams: seamsRef.current, decorMode: decorRef.current,
+      roomSize: sizeRef.current,
+      coverDepth: depthRef.current,
+      cameraDistance: camDistRef.current,
+      lookId: lookRef.current,
+      fogAmount: fogRef.current,
+      cutFrac: cutGapRef.current,
+      wallOpacity: wallOpacityRef.current,
+      showFloor: floorRef.current,
+      showLabels: labelsRef.current,
+      showCorners: cornersRef.current,
+      showSeams: seamsRef.current,
+      decorMode: decorRef.current,
+      lensMm: lensRef.current,
+      quality: qualRef.current,
+      shadowStrength: shadowRef.current,
+      flameBrightness: flameRef.current,
+      exposure: exposureRef.current,
     });
     engineRef.current.setTrailEnabled(trailRef.current);
     if (keepPose) engineRef.current.setPose({ u: keepPose.u, v: keepPose.v, w: keepPose.w });
@@ -215,8 +342,18 @@ export default function SolidWorlds() {
   useEffect(() => { labelsRef.current = showLabels; engineRef.current?.setLabels(showLabels); }, [showLabels]);
   useEffect(() => { cornersRef.current = showCorners; engineRef.current?.setCorners(showCorners); }, [showCorners]);
   useEffect(() => { seamsRef.current = showSeams; engineRef.current?.setSeams(showSeams); }, [showSeams]);
-  useEffect(() => { lookRef.current = resolvedLook; engineRef.current?.setLook(resolvedLook); }, [resolvedLook]);
+  useEffect(() => { lookRef.current = resolvedLookId; engineRef.current?.setLook(resolvedLookId); }, [resolvedLookId]);
   useEffect(() => { decorRef.current = decorMode; engineRef.current?.setDecorMode(decorMode); }, [decorMode]);
+  useEffect(() => { lensRef.current = effectiveLens; engineRef.current?.setLensMm(effectiveLens); }, [effectiveLens]);
+  useEffect(() => {
+    qualRef.current = resolvedQuality;
+    qualSettingRef.current = qualitySetting;
+    autoCapRef.current = autoCap;
+    engineRef.current?.setQuality(resolvedQuality);
+  }, [resolvedQuality, qualitySetting, autoCap]);
+  useEffect(() => { shadowRef.current = shadowStrength; engineRef.current?.setShadowStrength(shadowStrength); }, [shadowStrength]);
+  useEffect(() => { flameRef.current = flameBrightness; engineRef.current?.setFlameBrightness(flameBrightness); }, [flameBrightness]);
+  useEffect(() => { exposureRef.current = exposure; engineRef.current?.setExposure(exposure); }, [exposure]);
 
   useEffect(() => {
     const map: Record<string, MoveKey> = {
@@ -298,12 +435,6 @@ export default function SolidWorlds() {
   }, []);
   const getChirality = useCallback(() => engineRef.current?.getChirality() ?? null, []);
   const getMap = useCallback(() => engineRef.current?.getMapState() ?? null, []);
-  // Opt-in debug HUD (?hud / ?debug=1): snapshots the live pose so a headless shot
-  // records what the engine thinks the frame is — the dual-verified determinant
-  // (loop handedness), the cell, the cube position, and distance to the nearest
-  // cube vertex. (SolidWorlds has no geometric ink-probe analog, so it carries no
-  // independent `witness` yet — deferred; its determinant is the authoritative,
-  // screw-safe invariant. See the session log.)
   const showHud = useRef(hudEnabled(boot)).current;
   const getDebug = useCallback((): DebugState | null => {
     const eng = engineRef.current;
@@ -365,15 +496,28 @@ export default function SolidWorlds() {
   const viewNode = (
     <>
       {phone && (
-        <Pills label="Perspective" options={[{ value: 'third', label: 'Third person' }, { value: 'first', label: 'First person' }]} value={thirdPerson ? 'third' : 'first'} onChange={(v) => setThirdPerson(v === 'third')} />
+        <Pills
+          label="Perspective"
+          options={[{ value: 'third', label: 'Third person' }, { value: 'first', label: 'First person' }]}
+          value={thirdPerson ? 'third' : 'first'}
+          onChange={(v) => setThirdPerson(v === 'third')}
+        />
       )}
       <Pills
         label="Decor"
-        options={[{ value: 'diagnostic', label: 'Diagnostic' }, { value: 'rooms', label: 'Rooms' }]}
+        options={[{ value: 'rooms', label: 'Rooms' }, { value: 'diagnostic', label: 'Diagnostic' }]}
         value={decorMode}
         onChange={(v) => setDecorMode(v as DecorMode)}
       />
-      <Select label="Look" options={[{ value: 'auto', label: 'Auto (day / night by mode)' }, ...LOOKS.map((l) => ({ value: l.id, label: l.label }))]} value={look} onChange={setLook} />
+      <Select
+        label="Room look"
+        options={[
+          { value: 'auto', label: 'Auto (follows theme)' },
+          ...LOOKS.map((l) => ({ value: l.id, label: l.label })),
+        ]}
+        value={look}
+        onChange={setLook}
+      />
       {thirdPerson && (
         <Slider label="Camera distance" value={camDistance} min={CAM_MIN} max={CAM_MAX} step={0.5} onChange={setCamDistance} format={(v) => v.toFixed(1)} />
       )}
@@ -390,6 +534,66 @@ export default function SolidWorlds() {
       <Checkbox label="Floor plane" checked={showFloor} onChange={setShowFloor} />
       <Checkbox label="Face labels" checked={showLabels} onChange={setShowLabels} />
       <Checkbox label="Corner markers" checked={showCorners} onChange={setShowCorners} />
+    </>
+  );
+
+  const detailNode = (
+    <>
+      <Pills
+        label="Detail"
+        options={[
+          { value: 'auto', label: 'Auto' },
+          { value: '0', label: 'Draft' },
+          { value: '1', label: 'Std' },
+          { value: '2', label: 'High' },
+          { value: '3', label: 'Ultra' },
+        ]}
+        value={qualitySetting}
+        onChange={(v) => setQualitySetting(v as QualitySetting)}
+      />
+      <Note>
+        {qualitySetting === 'auto'
+          ? `Auto currently at ${QUALITY_LABELS[resolvedQuality]} (caps at ${QUALITY_LABELS[autoCap]} on this screen).`
+          : `${QUALITY_LABELS[resolvedQuality]} detail: ${resolvedQuality === 0 ? 'fast Fresnel glass, no shadow maps' : resolvedQuality === 1 ? '512px shadows + refractive glass' : resolvedQuality === 2 ? '1024px PCF shadows + refractive glass' : '1024px PCF shadows + chromatic glass'}.`}
+      </Note>
+      <Slider
+        label="Lens"
+        value={lensMm}
+        min={20}
+        max={60}
+        step={1}
+        onChange={setLensMm}
+        format={(v) => `${Math.round(v)} mm`}
+      />
+      <Slider
+        label="Shadows"
+        value={shadowStrength}
+        min={0}
+        max={1}
+        step={0.05}
+        onChange={setShadowStrength}
+        format={(v) => (v <= 0.01 ? 'off' : `${Math.round(v * 100)}%`)}
+      />
+      {decorMode === 'rooms' && (
+        <Slider
+          label="Candlelight"
+          value={flameBrightness}
+          min={0}
+          max={2}
+          step={0.05}
+          onChange={setFlameBrightness}
+          format={(v) => `${Math.round(v * 100)}%`}
+        />
+      )}
+      <Slider
+        label="Exposure"
+        value={exposure}
+        min={0.6}
+        max={1.8}
+        step={0.05}
+        onChange={setExposure}
+        format={(v) => v.toFixed(2)}
+      />
     </>
   );
 
@@ -415,8 +619,8 @@ export default function SolidWorlds() {
     <>
       <div style={{ fontSize: 12, color: 'var(--cp-fg)', lineHeight: 1.55 }}>
         Walk a loop and watch your <strong>handedness</strong>. Crossing a glide-reflection
-        face flips it; cross again and it restores. The flip is the loop's (a global
-        holonomy), not any one doorway's — the continuous step never reverses.
+        face flips it; cross again and it restores. The flip is the loop&apos;s (a global
+        holonomy), not any one doorway&apos;s — the continuous step never reverses.
       </div>
       <Checkbox label="Footprint trail" checked={trailEnabled} onChange={setTrailEnabled} />
       <ChiralityReadout get={getChirality} />
@@ -425,9 +629,10 @@ export default function SolidWorlds() {
 
   const sections: SectionDef[] = [
     { id: 'world', title: 'World', arch: 'subject', node: worldNode, estHeight: 200 },
-    { id: 'view', title: 'View', arch: 'view', node: viewNode, estHeight: 240 },
+    { id: 'view', title: 'View', arch: 'view', node: viewNode, estHeight: 280 },
     { id: 'walk', title: 'Walk', arch: 'drive', node: walkNode, estHeight: 150 },
     { id: 'chirality', title: 'Chirality', arch: 'readout', node: readNode, estHeight: 210 },
+    { id: 'detail', title: 'Lens & Detail', railLabel: 'Detail', arch: 'quality', node: detailNode, estHeight: 240 },
   ];
 
   const views: ViewDef[] = [
@@ -446,7 +651,7 @@ export default function SolidWorlds() {
             <Canvas3D onMount={onMount} />
           </div>
           <ChiralityHUD get={getChirality} phone={phone} />
-          <SolidMiniMap get={getMap} perAxis={analysis.perAxis} phone={phone} />
+          <SolidMiniMap get={getMap} perAxis={analysis.perAxis} phone={phone} lookId={resolvedLookId} />
           {showHud && <DebugPoseHUD get={getDebug} phone={phone} />}
           <MovePad onSet={setKey} phone={phone} />
           {!phone && (
@@ -454,12 +659,12 @@ export default function SolidWorlds() {
               position: 'absolute', top: 12, left: 0, right: 0, display: 'flex', justifyContent: 'center',
               pointerEvents: 'none',
             }}>
-              <div style={{
+              <div className="sw-hud" style={{
                 background: 'var(--panel)', border: '1px solid var(--border)', borderRadius: 999,
-                padding: '4px 12px', color: 'var(--dim)', fontSize: 12, backdropFilter: 'blur(6px)',
+                padding: '4px 12px', color: 'var(--dim)', fontSize: 12, backdropFilter: 'blur(8px)',
                 boxShadow: 'var(--shadow-1)',
               }}>
-                Drag to look · WASD / arrows fly · walk the x-loop in Klein × Circle to come back mirrored
+                Drag to look · WASD / arrows walk · cross the x-loop in Klein × Circle to return mirrored
               </div>
             </div>
           )}
@@ -469,45 +674,43 @@ export default function SolidWorlds() {
   ];
 
   return (
-    <Workspace
-      appId="solid-worlds"
-      title={phone ? spec.label : 'Solid Worlds'}
-      subtitle={spec.short}
-      titlePanel="world"
-      modes={phone ? undefined : [{ id: 'third', label: 'Third person' }, { id: 'first', label: 'First person' }]}
-      activeMode={thirdPerson ? 'third' : 'first'}
-      onModeChange={(id) => setThirdPerson(id === 'third')}
-      actions={actions}
-      phoneActionsInDock
-      immersive
-      sections={sections}
-      views={views}
-      layouts={LAYOUTS}
-      defaultLayoutId="walk"
-      explainer={explainerText}
-    />
+    <div className="sw-root" style={chromeStyle}>
+      <Workspace
+        appId="solid-worlds"
+        title={phone ? spec.label : 'Solid Worlds'}
+        subtitle={spec.short}
+        titlePanel="world"
+        modes={phone ? undefined : [{ id: 'third', label: 'Third person' }, { id: 'first', label: 'First person' }]}
+        activeMode={thirdPerson ? 'third' : 'first'}
+        onModeChange={(id) => setThirdPerson(id === 'third')}
+        actions={actions}
+        phoneActionsInDock
+        immersive
+        sections={sections}
+        views={views}
+        layouts={LAYOUTS}
+        defaultLayoutId="walk"
+        explainer={explainerText}
+      />
+    </div>
   );
 }
 
+// Keep the default desktop Walk layout clean: World panel below ChiralityHUD (zero overlap!),
+// leaving the center and right of the room open to breathe.
 const LAYOUTS: LayoutDef[] = [
   {
     id: 'walk', name: 'Walk', sub: 'World', icon: 'move',
-    open: { world: { x: 84, y: 18 }, chirality: { x: 84, y: 232 } },
+    open: { world: { x: 12, y: 98 } },
   },
 ];
 
-/** The three holonomy states a loop can leave you in. A rotation (det +1) is
- *  cosmetic — you can turn your body to undo it; a reflection (det −1) is the
- *  real invariant — no reorientation fixes it. */
-// The three holonomy states map to discrete --data identities, matching the cube
-// diagram's edge legend (translation=blue · rotation=amber · glide-reflection=pink).
 function handedness(c: ChiralityState): { label: string; color: string } {
   if (c.loopSign === -1) return { label: 'MIRRORED', color: 'var(--data-6)' };
   if (c.rotationDeg > 5) return { label: `ROTATED ${Math.round(c.rotationDeg)}°`, color: 'var(--data-4)' };
   return { label: 'ORIGINAL', color: 'var(--data-1)' };
 }
 
-/** The live handedness HUD, overlaid on the canvas — the headline instrument. */
 function ChiralityHUD({ get, phone }: { get: () => ChiralityState | null; phone?: boolean }) {
   const tagRef = useRef<HTMLSpanElement>(null);
   const subRef = useRef<HTMLDivElement>(null);
@@ -527,20 +730,19 @@ function ChiralityHUD({ get, phone }: { get: () => ChiralityState | null; phone?
     return () => cancelAnimationFrame(raf);
   }, [get]);
   return (
-    <div style={{
-      position: 'absolute', top: phone ? 52 : 12, left: 12, pointerEvents: 'none',
-      padding: '8px 12px', borderRadius: 8, background: 'var(--panel)',
+    <div className="sw-hud" style={{
+      position: 'absolute', top: phone ? 56 : 12, left: phone ? 10 : 12, pointerEvents: 'none',
+      padding: '8px 12px', borderRadius: 10, background: 'var(--panel)',
       border: '1px solid var(--border)', boxShadow: 'var(--shadow-2)',
-      backdropFilter: 'blur(6px)', fontFamily: 'var(--font-ui)',
+      backdropFilter: 'blur(8px)', fontFamily: 'var(--font-ui)',
     }}>
       <div style={{ fontSize: 9, letterSpacing: '0.1em', textTransform: 'uppercase', color: 'var(--dim)' }}>Handedness</div>
-      <span ref={tagRef} style={{ fontSize: 20, fontWeight: 800, color: 'var(--data-1)' }}>ORIGINAL</span>
+      <span ref={tagRef} style={{ fontSize: phone ? 17 : 20, fontWeight: 800, color: 'var(--data-1)' }}>ORIGINAL</span>
       <div ref={subRef} style={{ fontSize: 11, color: 'var(--dim)', marginTop: 2 }}>loops · x 0 · y 0 · z 0</div>
     </div>
   );
 }
 
-/** A compact textual echo of the same state, for the Chirality panel. */
 function ChiralityReadout({ get }: { get: () => ChiralityState | null }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -561,10 +763,6 @@ function ChiralityReadout({ get }: { get: () => ChiralityState | null }) {
   return <div ref={ref} style={{ fontSize: 12, fontWeight: 600, marginTop: 4 }}>Handedness: original · per-step det = +1 (no local flip)</div>;
 }
 
-// ── the "you-are-here in the fundamental cube" mini-map (a Schlegel-style
-//    isometric wireframe). Each axis's edges are colored by what its pairing
-//    does — translation (blue) · rotation (amber) · glide-reflection (pink) —
-//    and the dot turns pink when you are mirror-reversed. ───────────────────
 const CUBE_CORNERS: [number, number, number][] = [
   [-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1],
   [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1],
@@ -572,8 +770,6 @@ const CUBE_CORNERS: [number, number, number][] = [
 const CUBE_EDGES: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7],
 ];
-// The cube corners as {x,y,z} points (same u,v,w ∈ −1..1 frame the map reports) —
-// the markers for the debug HUD's nearest-vertex readout.
 const CUBE_VERTS = CUBE_CORNERS.map(([x, y, z]) => ({ x, y, z }));
 const AXIS_COLOR: Record<string, string> = {
   translation: '#7fa8d8', rotation: '#ffcf5a', 'glide-reflection': '#ff5aa6',
@@ -584,29 +780,30 @@ function isoProject(x: number, y: number, z: number, cx: number, cy: number, s: 
   const X = x * ca + z * sa, Z0 = -x * sa + z * ca, Y = y * cp - Z0 * sp;
   return [cx + X * s, cy - Y * s];
 }
-/** Which axis (0/1/2) a cube edge runs along — the coordinate its endpoints differ in. */
 function edgeAxis(a: number, b: number): number {
   const ca = CUBE_CORNERS[a], cb = CUBE_CORNERS[b];
   return ca[0] !== cb[0] ? 0 : ca[1] !== cb[1] ? 1 : 2;
 }
 
-function SolidMiniMap({ get, perAxis, phone }: { get: () => SolidMapState | null; perAxis: AxisAnalysis[]; phone?: boolean }) {
+function SolidMiniMap({ get, perAxis, phone, lookId }: {
+  get: () => SolidMapState | null; perAxis: AxisAnalysis[]; phone?: boolean; lookId: string;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const perAxisRef = useRef(perAxis);
   perAxisRef.current = perAxis;
-  // Edge/walker colors track the theme (pairing kinds → discrete --data, matching
-  // the Handedness HUD). The Worlds aren't force-dark, so track mode too.
   const themeId = useThemeId();
   const themeMode = useThemeModeId();
   const palRef = useRef<Record<string, string>>({});
   useEffect(() => {
-    const cs = getComputedStyle(document.documentElement);
+    const el = wrapRef.current ?? document.documentElement;
+    const cs = getComputedStyle(el);
     const g = (n: string, f: string) => cs.getPropertyValue(n).trim() || f;
     palRef.current = {
       translation: g('--data-1', '#7fa8d8'), rotation: g('--data-4', '#ffcf5a'), 'glide-reflection': g('--data-6', '#ff5aa6'),
       fg: g('--fg', '#ffffff'), orig: g('--data-1', '#5ad1ff'), mirror: g('--data-6', '#ff5aa6'),
     };
-  }, [themeId, themeMode]);
+  }, [themeId, themeMode, lookId]);
   useEffect(() => {
     const cvs = canvasRef.current; if (!cvs) return;
     const ctx = cvs.getContext('2d'); if (!ctx) return;
@@ -617,7 +814,6 @@ function SolidMiniMap({ get, perAxis, phone }: { get: () => SolidMapState | null
       const st = get();
       const cx = SIZE / 2, cy = SIZE / 2 + 6, s = SIZE * 0.26;
       ctx.clearRect(0, 0, SIZE, SIZE);
-      // cube edges, colored by each axis's pairing kind
       ctx.lineWidth = 1.6;
       for (const [a, b] of CUBE_EDGES) {
         const kind = perAxisRef.current[edgeAxis(a, b)]?.kind ?? 'translation';
@@ -628,11 +824,9 @@ function SolidMiniMap({ get, perAxis, phone }: { get: () => SolidMapState | null
       }
       if (st) {
         const dot = isoProject(st.u, st.v, st.w, cx, cy, s);
-        // heading arrow
         const end = isoProject(st.u + st.fwd[0] * 0.6, st.v + st.fwd[1] * 0.6, st.w + st.fwd[2] * 0.6, cx, cy, s);
         ctx.strokeStyle = palRef.current.fg ?? 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.6;
         ctx.beginPath(); ctx.moveTo(dot[0], dot[1]); ctx.lineTo(end[0], end[1]); ctx.stroke();
-        // the walker — counter-accent when mirror-reversed, identity-1 otherwise
         ctx.fillStyle = st.mirrored ? (palRef.current.mirror ?? '#ff5aa6') : (palRef.current.orig ?? '#5ad1ff');
         ctx.beginPath(); ctx.arc(dot[0], dot[1], 4, 0, 7); ctx.fill();
         ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 1; ctx.stroke();
@@ -642,13 +836,17 @@ function SolidMiniMap({ get, perAxis, phone }: { get: () => SolidMapState | null
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, [get]);
-  const box = phone ? 100 : 120;
+  const box = phone ? 96 : 120;
+  // On phone, sit bottom-left (balancing MovePad bottom-right, clear of the top-right expand button)
+  const posStyle: React.CSSProperties = phone
+    ? { bottom: 84, left: 10 }
+    : { top: 12, right: 12 };
   return (
-    <div style={{
-      position: 'absolute', top: phone ? 52 : 12, right: phone ? 8 : 12, width: box, height: box,
-      pointerEvents: 'none', borderRadius: 8, background: 'var(--panel)',
+    <div ref={wrapRef} className="sw-hud" style={{
+      position: 'absolute', ...posStyle, width: box, height: box,
+      pointerEvents: 'none', borderRadius: 10, background: 'var(--panel)',
       border: '1px solid var(--border)', boxShadow: 'var(--shadow-2)',
-      backdropFilter: 'blur(6px)', overflow: 'hidden',
+      backdropFilter: 'blur(8px)', overflow: 'hidden',
     }}>
       <canvas ref={canvasRef} style={{ width: box, height: box, display: 'block' }} />
       <div style={{
@@ -667,11 +865,12 @@ function MovePad({ onSet, phone }: { onSet: (k: MoveKey, v: boolean) => void; ph
       onPointerUp={() => onSet(k, false)}
       onPointerCancel={() => onSet(k, false)}
       onPointerLeave={(e) => { if (e.buttons === 0) onSet(k, false); }}
+      className="sw-hud"
       style={padBtn(style)}
     >{label}</button>
   );
   return (
-    <div style={{ position: 'absolute', bottom: phone ? 84 : 20, right: phone ? 14 : 20, width: 150, height: 150, zIndex: 20 }}>
+    <div style={{ position: 'absolute', bottom: phone ? 84 : 20, right: phone ? 12 : 20, width: 150, height: 150, zIndex: 20 }}>
       {mv('fwd', '▲', { top: 0, left: 52 })}
       {mv('left', '◀', { top: 52, left: 0 })}
       {mv('right', '▶', { top: 52, left: 104 })}
@@ -681,13 +880,11 @@ function MovePad({ onSet, phone }: { onSet: (k: MoveKey, v: boolean) => void; ph
 }
 
 function padBtn(style: React.CSSProperties): React.CSSProperties {
-  // Floating walk-pad over the 3D scene: chrome tracks the theme like the other
-  // workspace panels (panel bg / border / fg), so a skin or mode switch restyles it.
   return {
     position: 'absolute', width: 46, height: 46, ...style,
-    borderRadius: 8, border: '1px solid var(--border)',
+    borderRadius: 10, border: '1px solid var(--border)',
     background: 'var(--panel)', color: 'var(--fg)', fontSize: 18,
-    backdropFilter: 'blur(6px)', cursor: 'pointer', touchAction: 'none',
+    backdropFilter: 'blur(8px)', cursor: 'pointer', touchAction: 'none',
     boxShadow: 'var(--shadow-1)',
     display: 'flex', alignItems: 'center', justifyContent: 'center',
   };

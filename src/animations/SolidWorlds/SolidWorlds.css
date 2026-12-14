@@ -1,0 +1,38 @@
+/* Solid Worlds — scene-derived chrome wrapper & smooth atmosphere transitions. */
+
+.sw-root {
+  width: 100%;
+  height: 100%;
+  /* Re-alias ControlPanel tokens locally so scene-derived vars cascade cleanly
+     into every panel control inside Solid Worlds without mutating :root. */
+  --cp-bg: var(--panel);
+  --cp-bg-solid: var(--panel-solid);
+  --cp-fg: var(--fg);
+  --cp-fg-dim: var(--dim);
+  --cp-accent: var(--accent);
+  --cp-border: var(--border);
+  --cp-hover: var(--hover);
+  --cp-shadow: var(--shadow);
+}
+
+.sw-root .am-app,
+.sw-root .am-bar,
+.sw-root .am-ws-panel,
+.sw-root .am-actionbar,
+.sw-root .am-phone-dock,
+.sw-root .am-phone-sheet,
+.sw-root .sw-hud {
+  transition: background-color 0.5s ease, color 0.5s ease, border-color 0.5s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sw-root .am-app,
+  .sw-root .am-bar,
+  .sw-root .am-ws-panel,
+  .sw-root .am-actionbar,
+  .sw-root .am-phone-dock,
+  .sw-root .am-phone-sheet,
+  .sw-root .sw-hud {
+    transition: none;
+  }
+}
