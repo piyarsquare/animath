@@ -148,6 +148,24 @@
   border: 1px solid rgba(232, 90, 143, 0.42);
 }
 
+.ls-diag-badge.is-inverted {
+  background: rgba(181, 106, 232, 0.18);
+  color: #8f3fd0;
+  border: 1px solid rgba(181, 106, 232, 0.42);
+}
+
+.ls-diag-badge.is-bag {
+  background: rgba(216, 152, 62, 0.18);
+  color: var(--data-4);
+  border: 1px solid rgba(216, 152, 62, 0.42);
+}
+
+.ls-diag-badge.is-sheet2 {
+  background: rgba(24, 168, 133, 0.18);
+  color: #138a6d;
+  border: 1px solid rgba(24, 168, 133, 0.42);
+}
+
 .ls-diag-block {
   display: flex;
   flex-direction: column;

@@ -22,7 +22,13 @@ import {
   SmoothWormholeAnomaly,
   wormholeConfigForMode,
 } from '../math/wormholeAnomaly';
-import { traceCameraRayFan, traceSingleHorizontalRay } from '../math/rayFan';
+import { RP3AntipodalAnomaly } from '../math/rp3Anomaly';
+import { BagOfGoldAnomaly, buildBagCoeffs, evalBagRadius } from '../math/bagAnomaly';
+import {
+  traceCameraRayFan,
+  traceSingleHorizontalRay,
+  traceWorldRayFan,
+} from '../math/rayFan';
 import { LocalSurgeryWorld } from '../math/worldEngine';
 
 describe('LocalSurgery throat metric C^2 compact support', () => {
@@ -296,5 +302,213 @@ describe('SmoothWormholeAnomaly chart transitions and holonomy', () => {
     const centerRay = traceSingleHorizontalRay(wh, [0, 1.56, 8.6], [0, 0, -1]);
     expect(centerRay.outcome).toBe('transmitted');
     expect(centerRay.impactB!).toBeLessThan(1e-6);
+  });
+});
+
+describe('RP^3 Antipodal Sphere surgery (R^3 # RP^3)', () => {
+  it('flips walker upside down (180° roll, det +1) on first crossing and restores upright on second crossing', () => {
+    const rp3 = new RP3AntipodalAnomaly();
+    const m = rp3.mouths();
+    expect(m).toHaveLength(1);
+    expect(m[0].center[1] - m[0].radius).toBeGreaterThan(0.01);
+
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('rp3');
+    expect(world.diagnostic().inverted).toBe(false);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+
+    // Walk straight North through the single floating sphere
+    let sawThroat = false;
+    for (let i = 0; i < 360; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      const d = world.diagnostic();
+      if (d.chartKind === 'throat') sawThroat = true;
+      if (d.chartKind === 'exterior' && d.pos[2] < -4.0) break;
+    }
+
+    expect(sawThroat).toBe(true);
+    const after1 = world.diagnostic();
+    expect(after1.chartKind).toBe('exterior');
+    expect(after1.pos[2]).toBeLessThan(-3.5);
+    expect(after1.crossings).toBe(1);
+    // Orientable (det +1!), yet completely upside down (up.y = -1)!
+    expect(after1.frameDet).toBeCloseTo(1, 6);
+    expect(after1.handedness).toBe(1);
+    expect(after1.inverted).toBe(true);
+    const st1 = world.getState();
+    if (st1.chart.kind === 'exterior') {
+      expect(st1.chart.frame.up[1]).toBeCloseTo(-1, 5);
+      expect(st1.chart.frame.right[0]).toBeCloseTo(-1, 5);
+      expect(st1.chart.frame.back[2]).toBeCloseTo(1, 5);
+    }
+
+    // Turn 180° and walk straight back South through the sphere (Z/2 finite order!)
+    world.look(Math.PI, 0);
+    for (let i = 0; i < 360; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      const d = world.diagnostic();
+      if (d.chartKind === 'exterior' && d.pos[2] > 4.0) break;
+    }
+
+    const after2 = world.diagnostic();
+    expect(after2.crossings).toBe(2);
+    expect(after2.frameDet).toBeCloseTo(1, 6);
+    expect(after2.inverted).toBe(false);
+    const st2 = world.getState();
+    if (st2.chart.kind === 'exterior') {
+      expect(st2.chart.frame.up[1]).toBeCloseTo(1, 5);
+    }
+  });
+
+  it('classifies horizontal ray fan cleanly into antipodal-transmitted (b < rMin) and boomerang (b > rMin)', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('rp3');
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 15, 0.42);
+    expect(fan.some((r) => r.outcome === 'transmitted')).toBe(true);
+    expect(fan.some((r) => r.outcome === 'deflected')).toBe(true);
+    expect(fan.some((r) => r.outcome === 'miss')).toBe(true);
+  });
+});
+
+describe('Bigger-Inside-Than-Outside Bubble (Wheeler Bag of Gold)', () => {
+  it('matches regular Euclidean origin (ell=0), C^2 belly/neck joints, and flat R^3 mouth with >> 15x interior volume', () => {
+    const bag = new BagOfGoldAnomaly({ bulgeFactor: 2.4, neckRatio: 0.82 });
+    const co = buildBagCoeffs(bag.config);
+
+    // Smooth regular origin: r(0)=0, r'(0)=1, r''(0)=0
+    const orig = evalBagRadius(co, 0);
+    expect(orig.r).toBeCloseTo(0, 10);
+    expect(orig.dr).toBeCloseTo(1, 10);
+    expect(orig.ddr).toBeCloseTo(0, 10);
+
+    // C^2 continuity across belly ell1
+    const bL = evalBagRadius(co, co.ell1 - 1e-6);
+    const bR = evalBagRadius(co, co.ell1 + 1e-6);
+    expect(bL.r).toBeCloseTo(co.bellyR, 5);
+    expect(bR.r).toBeCloseTo(co.bellyR, 5);
+    expect(bL.dr).toBeCloseTo(0, 4);
+    expect(bR.dr).toBeCloseTo(0, 4);
+    expect(bL.ddr).toBeCloseTo(bR.ddr, 3);
+
+    // Exact flat R^3 matching at exterior boundary ell = lTotal
+    const end = evalBagRadius(co, co.lTotal);
+    expect(end.r).toBeCloseTo(co.rOut, 10);
+    expect(end.dr).toBeCloseTo(1, 10);
+    expect(end.ddr).toBeCloseTo(0, 10);
+
+    // Massive interior volume & diameter vs modest 3m exterior sphere!
+    expect(bag.volumeRatio()).toBeGreaterThan(40);
+    expect(bag.properLength()).toBeGreaterThan(20);
+    expect(bag.maxCircumference()).toBeGreaterThan(bag.mouthCircumference() * 2.0);
+  });
+
+  it('walks smoothly into the giant dome, across regular origin ell=0, and out the far side with zero NaNs', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('bag');
+
+    let sawDeepInside = false;
+    let minEllSeen = Infinity;
+    for (let i = 0; i < 600; i++) {
+      world.step({ dt: 0.03, fwd: 1, strafe: 0, rise: 0, speed: 5.0, grounded: true });
+      const d = world.diagnostic();
+      if (d.chartKind === 'throat' && d.ell !== null) {
+        minEllSeen = Math.min(minEllSeen, d.ell);
+        if (d.ell < world.bag.coeffs.ell1) sawDeepInside = true;
+      }
+      if (d.chartKind === 'exterior' && d.pos[2] < -3.0) break;
+    }
+
+    expect(sawDeepInside).toBe(true);
+    expect(minEllSeen).toBeLessThan(0.5);
+    const final = world.diagnostic();
+    expect(final.chartKind).toBe('exterior');
+    expect(final.pos[2]).toBeLessThan(-2.0);
+    expect(final.crossings).toBe(1);
+    expect(final.frameDet).toBeCloseTo(1, 6);
+    expect(Number.isFinite(final.pos[0])).toBe(true);
+    expect(Number.isFinite(final.pos[2])).toBe(true);
+
+    // Verify ray fan classifies dome-entering vs collar-deflected rays
+    world.setAnomalyKind('bag');
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 15, 0.42);
+    expect(fan.some((r) => r.outcome === 'transmitted')).toBe(true);
+    expect(fan.some((r) => r.outcome === 'deflected')).toBe(true);
+  });
+});
+
+describe('Pillar defects (2-Sheet Branched Cover & Cosmic String)', () => {
+  it('switches to Sheet 2 after circling the branched pillar once, hides Sheet-1 markers, and returns on the second loop', () => {
+    const world = new LocalSurgeryWorld();
+    world.updatePillar({ mode: 'branch' });
+    world.setAnomalyKind('pillar', [2.5, 1.56, -2.5]);
+    expect(world.diagnostic().sheet).toBe(0);
+
+    // Drop a marker on Sheet 1
+    const mk = world.dropMarker();
+    expect(mk).not.toBeNull();
+    expect(mk!.sheet).toBe(0);
+
+    // Walk straight West across the North branch cut (x: +2.5 -> -2.5 at z = -2.5)
+    for (let i = 0; i < 60; i++) {
+      world.step({ dt: 0.03, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().crossings).toBe(1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+    expect(world.getState().markers[0].sheet).toBe(0);
+
+    // Walk South past z > 0, then East, then North, and cross the North branch cut a SECOND time!
+    for (let i = 0; i < 50; i++) {
+      world.step({ dt: 0.03, fwd: -1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(1); // crossing x=0 at z > 0 does NOT flip sheet!
+    for (let i = 0; i < 60; i++) {
+      world.step({ dt: 0.03, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    for (let i = 0; i < 50; i++) {
+      world.step({ dt: 0.03, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+    }
+    for (let i = 0; i < 60; i++) {
+      world.step({ dt: 0.03, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(0);
+    expect(world.diagnostic().crossings).toBe(2);
+  });
+
+  it('induces exact rotational holonomy ±90° and ray-fan double-image deflection around a 90° cosmic string', () => {
+    const world = new LocalSurgeryWorld();
+    world.updatePillar({ mode: 'cosmic-string', deficitDeg: 90 });
+    // Start just East of the +135° excised wedge face: x = +3.5, z = -3.0 (theta ≈ +130.6°)
+    world.setAnomalyKind('pillar', [3.5, 1.56, -3.0]);
+    expect(world.diagnostic().holonomyDeg).toBe(0);
+
+    // Walk straight North (-Z) right across the +135° wedge boundary!
+    for (let i = 0; i < 40; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().crossings > 0) break;
+    }
+
+    const d = world.diagnostic();
+    expect(d.crossings).toBe(1);
+    expect(d.holonomyDeg).toBeCloseTo(90, 5);
+    expect(d.frameDet).toBeCloseTo(1, 6);
+    // Walking North across +135° rotates forward (-Z) by +90° in theta -> (-1, 0, 0) West!
+    const st = world.getState();
+    if (st.chart.kind === 'exterior') {
+      const fwdX = -st.chart.frame.back[0];
+      const fwdZ = -st.chart.frame.back[2];
+      expect(fwdX).toBeCloseTo(-1, 4);
+      expect(Math.abs(fwdZ)).toBeLessThan(1e-4);
+    }
+
+    // Ray fan from South (0, 1.56, 7.2) looking North produces deflected double-image rays on both sides of column!
+    world.setAnomalyKind('pillar', [0, 1.56, 7.2]);
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 15, 0.35);
+    const deflected = fan.filter((r) => r.outcome === 'deflected');
+    expect(deflected.length).toBeGreaterThanOrEqual(4);
   });
 });

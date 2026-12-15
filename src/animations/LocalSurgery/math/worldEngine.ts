@@ -1,10 +1,14 @@
 /**
- * Multi-anomaly flat-R^3 world engine: manages the walker's exact spatial state
- * (chart, position, orthonormal frame, look pitch), persistent chiral markers,
- * exterior courtyard collisions, and diagnostic trail recording.
+ * Multi-anomaly flat-R^3 world engine: hosts any of the four localized surgery
+ * prototypes on one unified chart-atlas simulation core:
+ *   - 'wormhole' : Smooth C^2 2-mouth wormhole throat (non-orientable or orientable)
+ *   - 'rp3'      : RP^3 Antipodal Sphere (1 mouth, G = -Id, det = +1, upside-down flip)
+ *   - 'bag'      : Bigger-Inside-Than-Outside Bubble (Wheeler Bag of Gold, 20x-100x interior)
+ *   - 'pillar'   : Vertical column defect (2-Sheet Branched Cover OR Cosmic-String Cone Defect)
  *
  * Completely independent of React and WebGL so all physics, geodesics,
- * orientation reversal, and marker persistence can be unit-tested in Vitest.
+ * orientation reversal, inversion, volume ratios, branching, and rotational
+ * holonomy are unit-tested directly in Vitest.
  */
 
 import {
@@ -27,6 +31,15 @@ import {
 } from './types';
 import { evalThroatRadius, rotateThroatFrameYaw } from './throatMetric';
 import { SmoothWormholeAnomaly, type WormholeConfig } from './wormholeAnomaly';
+import { RP3AntipodalAnomaly, type RP3Config } from './rp3Anomaly';
+import { BagOfGoldAnomaly, evalBagRadius, type BagConfig } from './bagAnomaly';
+import {
+  DEFAULT_PILLAR_CONFIG,
+  resolvePillarTransition,
+  type PillarConfig,
+} from './pillarAnomaly';
+
+export type AnomalyKind = 'wormhole' | 'rp3' | 'bag' | 'pillar';
 
 export const EYE_HEIGHT = 1.56;
 export const COURTYARD_HALF = 17.0;
@@ -52,33 +65,33 @@ export const LANDMARK_FOOTPRINTS: ReadonlyArray<[number, number, number, number]
 
 export interface MoveInput {
   dt: number;
-  /** Forward/backward input in [-1, 1]. */
   fwd: number;
-  /** Right/left strafe input in [-1, 1]. */
   strafe: number;
-  /** Up/down input in [-1, 1] (used in fly mode). */
   rise: number;
-  /** Walking/flying speed in meters per second. */
   speed: number;
-  /** True for grounded walking (equatorial plane inside throat), false for free 3D flight. */
   grounded: boolean;
 }
 
 export interface DiagnosticSnapshot {
+  anomalyKind: AnomalyKind;
   chartKind: 'exterior' | 'throat';
   pos: Vec3;
   ell: number | null;
   localRadius: number | null;
   handedness: 1 | -1;
+  inverted: boolean;
+  sheet: 0 | 1;
+  holonomyDeg: number;
   frameDet: number;
   crossings: number;
   markerCount: number;
   properLength: number;
   minCircumference: number;
+  maxCircumference: number;
   mouthCircumference: number;
+  volumeRatio: number | null;
 }
 
-/** Ray-sphere entry intersection for segment p0 -> p1 entering sphere (center, radius). */
 function segmentSphereEntryT(p0: Vec3, p1: Vec3, center: Vec3, radius: number): number | null {
   const d = sub3(p1, p0);
   const f = sub3(p0, center);
@@ -97,10 +110,16 @@ function segmentSphereEntryT(p0: Vec3, p1: Vec3, center: Vec3, radius: number): 
 }
 
 export class LocalSurgeryWorld {
-  private anomalies: LocalizedAnomaly[];
+  private kind: AnomalyKind = 'wormhole';
   private primaryWormhole: SmoothWormholeAnomaly;
+  private rp3Anomaly: RP3AntipodalAnomaly;
+  private bagAnomaly: BagOfGoldAnomaly;
+  private pillarCfg: PillarConfig;
+
   private chart: SpatialChart;
   private pitch = 0;
+  private sheet: 0 | 1 = 0;
+  private holonomyDeg = 0;
   private markers: PlacedMarker[] = [];
   private nextMarkerId = 1;
   private trail: TrailPoint[] = [];
@@ -110,7 +129,9 @@ export class LocalSurgeryWorld {
 
   constructor(wormholeConfig?: Partial<WormholeConfig>) {
     this.primaryWormhole = new SmoothWormholeAnomaly(wormholeConfig);
-    this.anomalies = [this.primaryWormhole];
+    this.rp3Anomaly = new RP3AntipodalAnomaly();
+    this.bagAnomaly = new BagOfGoldAnomaly();
+    this.pillarCfg = { ...DEFAULT_PILLAR_CONFIG };
     this.chart = {
       kind: 'exterior',
       pos: [0, EYE_HEIGHT, 12.2],
@@ -119,36 +140,126 @@ export class LocalSurgeryWorld {
     this.recordTrail(true);
   }
 
+  get anomalyKind(): AnomalyKind {
+    return this.kind;
+  }
+
   get wormhole(): SmoothWormholeAnomaly {
     return this.primaryWormhole;
   }
 
-  getState(): { chart: SpatialChart; pitch: number; markers: readonly PlacedMarker[]; trail: readonly TrailPoint[]; crossings: number } {
+  get rp3(): RP3AntipodalAnomaly {
+    return this.rp3Anomaly;
+  }
+
+  get bag(): BagOfGoldAnomaly {
+    return this.bagAnomaly;
+  }
+
+  get pillar(): PillarConfig {
+    return this.pillarCfg;
+  }
+
+  private activeRadialAnomaly(): LocalizedAnomaly | null {
+    if (this.kind === 'wormhole') return this.primaryWormhole;
+    if (this.kind === 'rp3') return this.rp3Anomaly;
+    if (this.kind === 'bag') return this.bagAnomaly;
+    return null;
+  }
+
+  getState(): {
+    anomalyKind: AnomalyKind;
+    chart: SpatialChart;
+    pitch: number;
+    sheet: 0 | 1;
+    holonomyDeg: number;
+    markers: readonly PlacedMarker[];
+    trail: readonly TrailPoint[];
+    crossings: number;
+  } {
     return {
+      anomalyKind: this.kind,
       chart: this.chart,
       pitch: this.pitch,
+      sheet: this.sheet,
+      holonomyDeg: this.holonomyDeg,
       markers: this.markers,
       trail: this.trail,
       crossings: this.crossings,
     };
   }
 
-  /** Replace the primary wormhole configuration cleanly (if walker is inside, rescale ell proportionally). */
+  /** Switch the active localized anomaly and place the walker cleanly at its courtyard vantage point. */
+  setAnomalyKind(kind: AnomalyKind, startPos?: Vec3): void {
+    this.kind = kind;
+    this.sheet = 0;
+    this.holonomyDeg = 0;
+    this.crossings = 0;
+    this.enteredMouthSide = null;
+    this.markers = [];
+    if (startPos) {
+      this.recenter(startPos, 0, 0);
+      return;
+    }
+    if (kind === 'wormhole') {
+      this.recenter([0, EYE_HEIGHT, this.primaryWormhole.config.pavilionWalls ? 12.2 : 8.6], 0, 0);
+    } else if (kind === 'pillar') {
+      if (this.pillarCfg.mode === 'branch') {
+        // Vantage East of the marble column aiming straight past it toward the West tower:
+        // left of the column (z > +0.58) shows Sheet 1's Terracotta Clock Tower,
+        // right of the column (z < -0.58) crosses the invisible cut into Sheet 2's Emerald-Jade Pagoda & Ziggurat!
+        this.recenter([6.5, EYE_HEIGHT, 1.4], 1.38, 0);
+      } else {
+        // Vantage framing both the direct West Clock Tower on the left AND its cosmic-string double image behind the column!
+        this.recenter([0, EYE_HEIGHT, 13.0], 0, 0);
+      }
+    } else {
+      // Single-mouth floating sphere (RP^3 or Bag of Gold)
+      this.recenter([0, EYE_HEIGHT, 6.2], 0, 0);
+    }
+  }
+
   updateWormhole(patch: Partial<WormholeConfig>): void {
     const oldL = this.primaryWormhole.coeffs.halfLength;
     const merged: WormholeConfig = { ...this.primaryWormhole.config, ...patch };
     this.primaryWormhole = new SmoothWormholeAnomaly(merged);
-    this.anomalies = [this.primaryWormhole];
-    if (this.chart.kind === 'throat' && this.chart.anomalyId === this.primaryWormhole.id) {
+    if (this.kind === 'wormhole' && this.chart.kind === 'throat') {
       const frac = Math.max(-0.98, Math.min(0.98, this.chart.ell / oldL));
-      this.chart = {
-        ...this.chart,
-        ell: frac * this.primaryWormhole.coeffs.halfLength,
-      };
+      this.chart = { ...this.chart, ell: frac * this.primaryWormhole.coeffs.halfLength };
     }
   }
 
-  /** Reset walker to the South courtyard entrance facing North with right-handed frame. */
+  updateRP3(patch: Partial<RP3Config>): void {
+    const oldL = this.rp3Anomaly.coeffs.halfLength;
+    this.rp3Anomaly = new RP3AntipodalAnomaly({ ...this.rp3Anomaly.config, ...patch });
+    if (this.kind === 'rp3' && this.chart.kind === 'throat') {
+      const frac = Math.max(-0.98, Math.min(0.98, this.chart.ell / oldL));
+      this.chart = { ...this.chart, ell: frac * this.rp3Anomaly.coeffs.halfLength };
+    }
+  }
+
+  updateBag(patch: Partial<BagConfig>): void {
+    const oldL = this.bagAnomaly.coeffs.lTotal;
+    this.bagAnomaly = new BagOfGoldAnomaly({ ...this.bagAnomaly.config, ...patch });
+    if (this.kind === 'bag' && this.chart.kind === 'throat') {
+      const frac = Math.max(0.02, Math.min(0.98, this.chart.ell / oldL));
+      this.chart = { ...this.chart, ell: frac * this.bagAnomaly.coeffs.lTotal };
+    }
+  }
+
+  updatePillar(patch: Partial<PillarConfig>): void {
+    const modeChanged = patch.mode && patch.mode !== this.pillarCfg.mode;
+    this.pillarCfg = { ...this.pillarCfg, ...patch };
+    if (modeChanged) {
+      this.sheet = 0;
+      this.holonomyDeg = 0;
+      this.crossings = 0;
+      this.trail = [];
+      this.lastTrailPos = null;
+      this.recordTrail(true);
+    }
+  }
+
   recenter(pos: Vec3 = [0, EYE_HEIGHT, 12.2], yaw = 0, pitch = 0): void {
     this.chart = {
       kind: 'exterior',
@@ -156,57 +267,59 @@ export class LocalSurgeryWorld {
       frame: rotateFrameYaw(identityFrame(), yaw),
     };
     this.pitch = Math.max(-1.42, Math.min(1.42, pitch));
+    this.sheet = 0;
+    this.holonomyDeg = 0;
     this.enteredMouthSide = null;
     this.trail = [];
     this.lastTrailPos = null;
     this.recordTrail(true);
   }
 
-  /** Directly place the walker inside the throat (for debug poses, screenshots, and tests). */
+  /** Directly place the walker inside the active radial anomaly (for debug poses & screenshots). */
   setThroatPose(ellFrac: number, yaw = 0, pitch = 0): void {
-    const L = this.primaryWormhole.coeffs.halfLength;
+    if (this.kind === 'bag') {
+      const L = this.bagAnomaly.coeffs.lTotal;
+      const ell = Math.max(0.08, Math.min(0.96, ellFrac)) * L;
+      const u: Vec3 = [0, 0, 1];
+      // Facing inward (-ell) toward the center origin medallion
+      let tf = {
+        right: { vEll: 0, vPerp: [1, 0, 0] as Vec3 },
+        up: { vEll: 0, vPerp: [0, 1, 0] as Vec3 },
+        back: { vEll: 1, vPerp: [0, 0, 0] as Vec3 },
+      };
+      if (Math.abs(yaw) > 1e-8) tf = rotateThroatFrameYaw(u, tf, yaw);
+      this.chart = { kind: 'throat', anomalyId: this.bagAnomaly.id, ell, u, frame: tf };
+      this.pitch = Math.max(-1.42, Math.min(1.42, pitch));
+      this.recordTrail(true);
+      return;
+    }
+
+    const anom = this.kind === 'rp3' ? this.rp3Anomaly : this.primaryWormhole;
+    const L = anom.coeffs.halfLength;
     const ell = Math.max(-0.98, Math.min(0.98, ellFrac)) * L;
-    // Standard frame at Mouth A entering North along +ell:
-    //   right = (0, (1,0,0)), up = (0, (0,1,0)), back = (-1, (0,0,0))
     const u: Vec3 = [0, 0, 1];
     let tf = {
       right: { vEll: 0, vPerp: [1, 0, 0] as Vec3 },
       up: { vEll: 0, vPerp: [0, 1, 0] as Vec3 },
       back: { vEll: -1, vPerp: [0, 0, 0] as Vec3 },
     };
-    if (Math.abs(yaw) > 1e-8) {
-      tf = rotateThroatFrameYaw(u, tf, yaw);
-    }
-    this.chart = {
-      kind: 'throat',
-      anomalyId: this.primaryWormhole.id,
-      ell,
-      u,
-      frame: tf,
-    };
+    if (Math.abs(yaw) > 1e-8) tf = rotateThroatFrameYaw(u, tf, yaw);
+    this.chart = { kind: 'throat', anomalyId: anom.id, ell, u, frame: tf };
     this.pitch = Math.max(-1.42, Math.min(1.42, pitch));
     this.enteredMouthSide = 'A';
     this.recordTrail(true);
   }
 
-  /** Turn the walker intrinsically (positive dYaw turns toward the walker's own left hand). */
   look(dYaw: number, dPitch: number): void {
     this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dPitch));
     if (Math.abs(dYaw) < 1e-10) return;
     if (this.chart.kind === 'exterior') {
-      this.chart = {
-        ...this.chart,
-        frame: rotateFrameYaw(this.chart.frame, dYaw),
-      };
+      this.chart = { ...this.chart, frame: rotateFrameYaw(this.chart.frame, dYaw) };
     } else {
-      this.chart = {
-        ...this.chart,
-        frame: rotateThroatFrameYaw(this.chart.u, this.chart.frame, dYaw),
-      };
+      this.chart = { ...this.chart, frame: rotateThroatFrameYaw(this.chart.u, this.chart.frame, dYaw) };
     }
   }
 
-  /** Place a persistent chiral F-marker at the walker's current exterior courtyard position. */
   dropMarker(): PlacedMarker | null {
     if (this.chart.kind !== 'exterior') return null;
     const { pos, frame } = this.chart;
@@ -220,10 +333,9 @@ export class LocalSurgeryWorld {
       fwd,
       right,
       handedness: frameHandedness(frame),
+      sheet: this.sheet,
     };
-    if (this.markers.length >= MAX_MARKERS) {
-      this.markers.shift();
-    }
+    if (this.markers.length >= MAX_MARKERS) this.markers.shift();
     this.markers.push(marker);
     return marker;
   }
@@ -238,43 +350,45 @@ export class LocalSurgeryWorld {
     this.recordTrail(true);
   }
 
-  /** Exterior solid collision clamp (courtyard walls, pavilion exterior casing, landmark bases). */
   private resolveExteriorCollision(prevPos: Vec3, nextPos: Vec3, grounded: boolean): Vec3 {
     const p: Vec3 = [...nextPos];
     const margin = 0.35;
 
-    // Courtyard perimeter walls
     p[0] = Math.max(-COURTYARD_HALF + margin, Math.min(COURTYARD_HALF - margin, p[0]));
     p[2] = Math.max(-COURTYARD_HALF + margin, Math.min(COURTYARD_HALF - margin, p[2]));
+    if (this.kind === 'pillar' && this.pillarCfg.mode === 'cosmic-string') {
+      const r = Math.hypot(p[0], p[2]);
+      const maxR = COURTYARD_HALF - margin;
+      if (r > maxR && r > 1e-6) {
+        p[0] = (p[0] / r) * maxR;
+        p[2] = (p[2] / r) * maxR;
+      }
+    }
     if (grounded) {
       p[1] = EYE_HEIGHT;
     } else {
       p[1] = Math.max(0.45, Math.min(11.0, p[1]));
     }
 
-    // Pavilion exterior masonry walls (only when pavilionWalls enabled)
-    if (this.primaryWormhole.config.pavilionWalls) {
+    // Pavilion exterior masonry walls (ONLY in wormhole + Stone Room mode)
+    if (this.kind === 'wormhole' && this.primaryWormhole.config.pavilionWalls) {
       const b = PAVILION_BOUNDS;
       const inOuterX = Math.abs(p[0]) < b.outerHalfX + margin;
       const inOuterY = p[1] < b.outerMaxY + margin;
       const inOuterZ = Math.abs(p[2]) < b.outerHalfZ + margin;
       if (inOuterX && inOuterY && inOuterZ) {
-        // Inside the open entrance tunnel? Allow smooth passage into Mouth A or Mouth B!
         const inPortalX = Math.abs(p[0]) < b.portalHalfX - 0.18;
         const inPortalY = p[1] < b.portalMaxY - 0.18;
         if (!(inPortalX && inPortalY)) {
-          // Push out smoothly along the axis that was outside in prevPos
           if (Math.abs(prevPos[0]) >= b.outerHalfX + margin - 0.05) {
             p[0] = Math.sign(prevPos[0] || 1) * (b.outerHalfX + margin);
           } else if (Math.abs(prevPos[2]) >= b.outerHalfZ + margin - 0.05) {
-            // Near archway jambs: if approaching the portal opening, guide into the opening or stop at jamb
             if (Math.abs(prevPos[0]) < b.portalHalfX - 0.18 && prevPos[1] < b.portalMaxY - 0.18) {
               p[0] = Math.max(-(b.portalHalfX - 0.18), Math.min(b.portalHalfX - 0.18, p[0]));
             } else {
               p[2] = Math.sign(prevPos[2] || 1) * (b.outerHalfZ + margin);
             }
           } else if (Math.abs(prevPos[0]) < b.portalHalfX) {
-            // Inside the portal alcove hitting the side jamb wall
             p[0] = Math.max(-(b.portalHalfX - 0.18), Math.min(b.portalHalfX - 0.18, p[0]));
             if (!grounded && p[1] > b.portalMaxY - 0.18) p[1] = b.portalMaxY - 0.18;
           } else {
@@ -285,7 +399,6 @@ export class LocalSurgeryWorld {
       }
     }
 
-    // Solid courtyard landmark bases
     for (const [minX, maxX, minZ, maxZ] of LANDMARK_FOOTPRINTS) {
       if (p[0] > minX - margin && p[0] < maxX + margin && p[2] > minZ - margin && p[2] < maxZ + margin) {
         const dxMin = Math.abs(p[0] - (minX - margin));
@@ -303,26 +416,21 @@ export class LocalSurgeryWorld {
     return p;
   }
 
-  /** Advance the walker by one simulation step along exact geodesics. */
   step(input: MoveInput): void {
     const { dt, fwd, strafe, rise, speed, grounded } = input;
     const mag = Math.hypot(strafe, grounded ? 0 : rise, fwd);
     if (mag < 1e-6 || dt <= 0) return;
 
     const ds = Math.min(1.0, mag) * speed * dt;
-    // Local direction in frame coordinates (right, up, back) where forward = -back:
     const lr = strafe;
     let lu = grounded ? 0 : rise;
     let lb = -fwd;
     if (!grounded && Math.abs(this.pitch) > 1e-6) {
-      // In fly mode, pitch tilts forward/up
       const cp = Math.cos(this.pitch);
       const sp = Math.sin(this.pitch);
       const f = -lb;
-      const newF = f * cp;
-      const newU = lu + f * sp;
-      lb = -newF;
-      lu = newU;
+      lb = -(f * cp);
+      lu = lu + f * sp;
     }
     const localDir = norm3([lr, lu, lb]);
 
@@ -332,53 +440,76 @@ export class LocalSurgeryWorld {
       const rawNext = addScaled3(p0, worldDir, ds);
       const p1 = this.resolveExteriorCollision(p0, rawNext, grounded);
 
-      // Check whether the segment p0 -> p1 enters any localized anomaly mouth!
+      // Pillar anomaly (strictly flat exterior R^3 with branch cut or cosmic-string wedge)
+      if (this.kind === 'pillar') {
+        const res = resolvePillarTransition(this.pillarCfg, p0, p1, this.chart.frame, this.sheet);
+        const upSign = res.frame.up[1] < 0 ? -1 : 1;
+        const nextFrame = grounded
+          ? orthonormalizeFrame({ right: res.frame.right, up: [0, upSign, 0], back: res.frame.back })
+          : res.frame;
+        this.chart = { kind: 'exterior', pos: res.pos, frame: nextFrame };
+        this.sheet = res.sheet;
+        if (res.crossed) {
+          this.crossings += 1;
+          this.holonomyDeg += res.deltaHolonomyDeg;
+        }
+        this.recordTrail(false);
+        return;
+      }
+
+      // Radial spherical-mouth anomalies (Wormhole, RP^3, Bag of Gold)
+      const anom = this.activeRadialAnomaly();
       let bestT = 2;
-      let hitAnomaly: LocalizedAnomaly | null = null;
       let hitMouthId: string | null = null;
-      for (const anom of this.anomalies) {
+      if (anom) {
         for (const m of anom.mouths()) {
           const t = segmentSphereEntryT(p0, p1, m.center, m.radius);
           if (t !== null && t < bestT) {
             bestT = t;
-            hitAnomaly = anom;
             hitMouthId = m.id;
           }
         }
       }
 
-      if (hitAnomaly && hitMouthId) {
+      if (anom && hitMouthId) {
         const entryPos = addScaled3(p0, sub3(p1, p0), bestT);
-        const enterChart = hitAnomaly.enter(hitMouthId, entryPos, this.chart.frame);
+        const enterChart = anom.enter(hitMouthId, entryPos, this.chart.frame);
         this.enteredMouthSide = hitMouthId.endsWith(':A') ? 'A' : 'B';
         const remaining = ds * Math.max(0, 1 - bestT);
         if (remaining > 1e-6) {
-          const res = hitAnomaly.stepGeodesic(enterChart, localDir, remaining, grounded);
+          const res = anom.stepGeodesic(enterChart, localDir, remaining, grounded);
           this.chart = res.chart;
           if (res.exitedMouthId) {
-            const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
-            if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
+            if (this.kind === 'wormhole') {
+              const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
+              if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
+            } else if (res.crossedThrough) {
+              this.crossings += 1;
+            }
             this.enteredMouthSide = null;
           }
         } else {
           this.chart = enterChart;
         }
       } else {
-        // Stay cleanly in exterior flat R^3
+        const upSign = this.chart.frame.up[1] < 0 ? -1 : 1;
         const nextFrame = grounded
-          ? orthonormalizeFrame({ right: this.chart.frame.right, up: [0, 1, 0], back: this.chart.frame.back })
+          ? orthonormalizeFrame({ right: this.chart.frame.right, up: [0, upSign, 0], back: this.chart.frame.back })
           : this.chart.frame;
         this.chart = { kind: 'exterior', pos: p1, frame: nextFrame };
       }
     } else {
-      const curChart = this.chart;
-      const anom = this.anomalies.find((a) => a.id === curChart.anomalyId);
+      const anom = this.activeRadialAnomaly();
       if (anom) {
-        const res = anom.stepGeodesic(curChart, localDir, ds, grounded);
+        const res = anom.stepGeodesic(this.chart, localDir, ds, grounded);
         this.chart = res.chart;
         if (res.exitedMouthId) {
-          const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
-          if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
+          if (this.kind === 'wormhole') {
+            const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
+            if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
+          } else if (res.crossedThrough) {
+            this.crossings += 1;
+          }
           this.enteredMouthSide = null;
         }
       }
@@ -387,16 +518,11 @@ export class LocalSurgeryWorld {
     this.recordTrail(false);
   }
 
-  /**
-   * Compute the camera's exact orthonormal basis (including pitch around local `right`)
-   * in the walker's current chart, ready to feed straight into the geodesic ray-tracer.
-   */
   cameraBasis(): {
     inThroat: boolean;
     pos: Vec3;
     ell: number;
     u: Vec3;
-    /** For exterior: right/up/fwd in R^3. For throat: encoded as (wEll, wPerp) for each axis. */
     extRight: Vec3;
     extUp: Vec3;
     extFwd: Vec3;
@@ -473,37 +599,72 @@ export class LocalSurgeryWorld {
   }
 
   diagnostic(): DiagnosticSnapshot {
+    const anom = this.activeRadialAnomaly();
+    const properLength = anom ? anom.properLength() : 0;
+    const minCirc = anom ? anom.minCircumference() : 2 * Math.PI * this.pillarCfg.coreRadius;
+    const maxCirc = this.kind === 'bag' ? this.bagAnomaly.maxCircumference() : (anom ? anom.mouthCircumference() : 2 * Math.PI * this.pillarCfg.coreRadius);
+    const mouthCirc = anom ? anom.mouthCircumference() : 2 * Math.PI * this.pillarCfg.coreRadius;
+    const volumeRatio = this.kind === 'bag' ? this.bagAnomaly.volumeRatio() : null;
+
     if (this.chart.kind === 'exterior') {
       const det = frameDeterminant(this.chart.frame);
       return {
+        anomalyKind: this.kind,
         chartKind: 'exterior',
         pos: [...this.chart.pos],
         ell: null,
         localRadius: null,
         handedness: det >= 0 ? 1 : -1,
+        inverted: this.chart.frame.up[1] < -0.2,
+        sheet: this.sheet,
+        holonomyDeg: this.holonomyDeg,
         frameDet: det,
         crossings: this.crossings,
         markerCount: this.markers.length,
-        properLength: this.primaryWormhole.properLength(),
-        minCircumference: this.primaryWormhole.minCircumference(),
-        mouthCircumference: this.primaryWormhole.mouthCircumference(),
+        properLength,
+        minCircumference: minCirc,
+        maxCircumference: maxCirc,
+        mouthCircumference: mouthCirc,
+        volumeRatio,
       };
     }
-    const prev = this.primaryWormhole.toExteriorPreview(this.chart);
-    const parity = this.primaryWormhole.localChartParity(this.chart.u, this.chart.frame, this.chart.ell);
-    const r = evalThroatRadius(this.primaryWormhole.coeffs, this.chart.ell).r;
+
+    const prev = anom ? anom.toExteriorPreview(this.chart) : null;
+    const pos = prev ? prev.pos : ([0, EYE_HEIGHT, 0] as Vec3);
+    let rNow = 1;
+    let handedness: 1 | -1 = 1;
+    let inverted = false;
+
+    if (this.kind === 'wormhole') {
+      rNow = evalThroatRadius(this.primaryWormhole.coeffs, this.chart.ell).r;
+      handedness = this.primaryWormhole.localChartParity(this.chart.u, this.chart.frame, this.chart.ell);
+    } else if (this.kind === 'rp3') {
+      rNow = evalThroatRadius(this.rp3Anomaly.coeffs, this.chart.ell).r;
+      handedness = 1;
+      inverted = prev ? prev.frame.up[1] < -0.2 : false;
+    } else if (this.kind === 'bag') {
+      rNow = evalBagRadius(this.bagAnomaly.coeffs, this.chart.ell).r;
+      handedness = 1;
+    }
+
     return {
+      anomalyKind: this.kind,
       chartKind: 'throat',
-      pos: prev ? prev.pos : [0, EYE_HEIGHT, 0],
+      pos,
       ell: this.chart.ell,
-      localRadius: r,
-      handedness: parity,
-      frameDet: parity,
+      localRadius: rNow,
+      handedness,
+      inverted,
+      sheet: this.sheet,
+      holonomyDeg: this.holonomyDeg,
+      frameDet: handedness,
       crossings: this.crossings,
       markerCount: this.markers.length,
-      properLength: this.primaryWormhole.properLength(),
-      minCircumference: this.primaryWormhole.minCircumference(),
-      mouthCircumference: this.primaryWormhole.mouthCircumference(),
+      properLength,
+      minCircumference: minCirc,
+      maxCircumference: maxCirc,
+      mouthCircumference: mouthCirc,
+      volumeRatio,
     };
   }
 
@@ -520,9 +681,9 @@ export class LocalSurgeryWorld {
       pos: [...diag.pos],
       ell: diag.ell,
       handedness: diag.handedness,
+      sheet: diag.sheet,
+      inverted: diag.inverted,
     });
-    if (this.trail.length > MAX_TRAIL_POINTS) {
-      this.trail.shift();
-    }
+    if (this.trail.length > MAX_TRAIL_POINTS) this.trail.shift();
   }
 }

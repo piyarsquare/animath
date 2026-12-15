@@ -1,33 +1,33 @@
 /**
- * Pure-TypeScript horizontal geodesic ray-bundle tracer for the Diagnostic map.
- *
- * Traces real light rays fanning out from the walker's eye through the EXACT
- * same C^2 throat metric (`rk4StepRay`) and boundary gluing (`applyGluing`) as
- * the WebGL2 shader, classifying each ray into:
- *   - 'miss'        (never enters a mouth; straight line in flat R^3)
- *   - 'transmitted' (impact parameter b < rMin; crosses Mouth A <-> Mouth B)
- *   - 'deflected'   (impact parameter b > rMin; bends around the waist and
- *                    boomerangs back out the SAME mouth — creating Einstein rings!)
+ * Pure-TypeScript horizontal geodesic ray-bundle tracer for the Diagnostic map,
+ * supporting all four localized anomaly families:
+ *   - Wormhole (2 mouths): teal = transmitted A<->B (b < rMin), amber = boomerang (b > rMin)
+ *   - RP^3 Antipodal Sphere (1 mouth): teal = antipodal exit (b < rMin), amber = boomerang (b > rMin)
+ *   - Bag of Gold (1 mouth): teal = enters giant interior dome (b < rNeck), amber = collar deflect
+ *   - Pillar (Branch / Cosmic String): teal = crosses branch cut onto Sheet 2 OR jumps across excised wedge!
  */
 
 import { evalThroatRadius, rk4StepRay, type RayThroatState } from './throatMetric';
-import { addScaled3, dot3, len3, norm3, sub3, type Vec3 } from './types';
+import { addScaled3, dot3, len3, norm3, scale3, sub3, type Vec3 } from './types';
 import { applyGluing, type SmoothWormholeAnomaly } from './wormholeAnomaly';
-import { COURTYARD_HALF } from './worldEngine';
+import type { RP3AntipodalAnomaly } from './rp3Anomaly';
+import { evalBagRadius, type BagOfGoldAnomaly } from './bagAnomaly';
+import {
+  rayHitHalfPlane,
+  rotateAroundYTheta,
+  type PillarConfig,
+} from './pillarAnomaly';
+import { COURTYARD_HALF, type LocalSurgeryWorld } from './worldEngine';
 
 export type RayOutcome = 'miss' | 'transmitted' | 'deflected';
 
 export interface TracedFanRay {
   outcome: RayOutcome;
-  /** Conserved angular momentum b = rOut * |vPerp| at mouth entry, or null if missed. */
   impactB: number | null;
-  /** Exterior 2D (x, z) polyline segments before and after mouth transit. */
   exteriorSegments: Array<Array<[number, number]>>;
-  /** Schematic interior connector curve in 2D (x, z) showing how the ray routed inside the throat. */
   interiorCurve: Array<[number, number]>;
 }
 
-/** Distance to first hit of ray (ro, rd) with sphere (center, rad), or Infinity. */
 function raySphereEntry(ro: Vec3, rd: Vec3, center: Vec3, rad: number): number {
   const oc = sub3(ro, center);
   const b = dot3(oc, rd);
@@ -38,7 +38,17 @@ function raySphereEntry(ro: Vec3, rd: Vec3, center: Vec3, rad: number): number {
   return t > 1e-4 ? t : Infinity;
 }
 
-/** Distance from (ro.x, ro.z) along horizontal unit rd until hitting the courtyard boundary wall. */
+function rayCircle2DEntry(ro: Vec3, rd: Vec3, rad: number): number {
+  const a = rd[0] * rd[0] + rd[2] * rd[2];
+  if (a < 1e-8) return Infinity;
+  const b = ro[0] * rd[0] + ro[2] * rd[2];
+  const c = ro[0] * ro[0] + ro[2] * ro[2] - rad * rad;
+  const h = b * b - a * c;
+  if (h < 0) return Infinity;
+  const t = (-b - Math.sqrt(h)) / a;
+  return t > 1e-4 ? t : Infinity;
+}
+
 function rayToCourtyardWall(ro: Vec3, rd: Vec3): number {
   const lim = COURTYARD_HALF + 0.3;
   let best = 36;
@@ -53,9 +63,7 @@ function rayToCourtyardWall(ro: Vec3, rd: Vec3): number {
   return best;
 }
 
-/**
- * Trace one horizontal geodesic ray starting in exterior flat R^3 at `origin` in unit direction `dir`.
- */
+/** Trace one horizontal ray through the 2-mouth SmoothWormholeAnomaly. */
 export function traceSingleHorizontalRay(
   wh: SmoothWormholeAnomaly,
   origin: Vec3,
@@ -74,25 +82,18 @@ export function traceSingleHorizontalRay(
 
   if (tMouth >= tWall || !Number.isFinite(tMouth)) {
     const end = addScaled3(ro, rd, tWall);
-    return {
-      outcome: 'miss',
-      impactB: null,
-      exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]],
-      interiorCurve: [],
-    };
+    return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
   }
 
   const enteredA = tA <= tB;
   const enterCenter = enteredA ? cfg.mouthACenter : cfg.mouthBCenter;
   const mp = addScaled3(ro, rd, tMouth);
 
-  // Convert exterior entry into throat state (matching SmoothWormholeAnomaly & GLSL shader)
   let ray: RayThroatState;
   if (enteredA) {
     const u = norm3(sub3(mp, cfg.mouthACenter));
     const rad = dot3(rd, u);
-    const vPerp = addScaled3(rd, u, -rad);
-    ray = { ell: -co.halfLength + 1e-3, u, vEll: -rad, vPerp };
+    ray = { ell: -co.halfLength + 1e-3, u, vEll: -rad, vPerp: addScaled3(rd, u, -rad) };
   } else {
     const nB = norm3(sub3(mp, cfg.mouthBCenter));
     const rad = dot3(rd, nB);
@@ -109,7 +110,6 @@ export function traceSingleHorizontalRay(
     const { r } = evalThroatRadius(co, ray.ell);
     const h = Math.max(0.015, Math.min(0.14, r * 0.14));
     const nxt = rk4StepRay(co, ray, h);
-
     if (nxt.ell <= -L || nxt.ell >= L) {
       exitedSide = nxt.ell <= -L ? 'A' : 'B';
       const bnd = exitedSide === 'A' ? -L : L;
@@ -118,21 +118,14 @@ export function traceSingleHorizontalRay(
       throatSamples.push({ ell: bnd, u: [...ray.u] });
       break;
     }
-
     ray = nxt;
     if (i % 3 === 0) throatSamples.push({ ell: ray.ell, u: [...ray.u] });
   }
 
   if (!exitedSide) {
-    return {
-      outcome: 'deflected',
-      impactB,
-      exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]]],
-      interiorCurve: [[mp[0], mp[2]]],
-    };
+    return { outcome: 'deflected', impactB, exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]]], interiorCurve: [[mp[0], mp[2]]] };
   }
 
-  // Reconstruct exact exterior exit point and direction
   let outPos: Vec3;
   let outDir: Vec3;
   if (exitedSide === 'A') {
@@ -148,55 +141,281 @@ export function traceSingleHorizontalRay(
     ? 'transmitted'
     : 'deflected';
 
-  // Schematic 2D curve inside the mouth(s) connecting entry point to exit point
   const interiorCurve: Array<[number, number]> = [];
   if (outcome === 'deflected') {
-    // Boomerang inside the entered sphere: map local radius proportionally inside the mouth circle
     for (const s of throatSamples) {
       const { r } = evalThroatRadius(co, s.ell);
       const uMap = enteredA ? s.u : applyGluing(g, s.u);
-      const radVis = Math.max(0.18, r);
-      interiorCurve.push([enterCenter[0] + uMap[0] * radVis, enterCenter[2] + uMap[2] * radVis]);
+      interiorCurve.push([enterCenter[0] + uMap[0] * Math.max(0.18, r), enterCenter[2] + uMap[2] * Math.max(0.18, r)]);
     }
   } else {
-    // Transmitted: smooth curve bridging Mouth A entry to Mouth B exit through the waist
     const pStart: [number, number] = [mp[0], mp[2]];
     const pEnd: [number, number] = [outPos[0], outPos[2]];
     const midX = (pStart[0] + pEnd[0]) * 0.25;
     const midZ = (cfg.mouthACenter[2] + cfg.mouthBCenter[2]) * 0.5;
-    const segs = 12;
-    for (let k = 0; k <= segs; k++) {
-      const t = k / segs;
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12;
       const it = 1 - t;
-      // Quadratic Bezier pinching toward the throat center
-      const x = it * it * pStart[0] + 2 * it * t * midX + t * t * pEnd[0];
-      const z = it * it * pStart[1] + 2 * it * t * midZ + t * t * pEnd[1];
-      interiorCurve.push([x, z]);
+      interiorCurve.push([
+        it * it * pStart[0] + 2 * it * t * midX + t * t * pEnd[0],
+        it * it * pStart[1] + 2 * it * t * midZ + t * t * pEnd[1],
+      ]);
     }
   }
 
-  const tOutWall = rayToCourtyardWall(outPos, outDir);
-  // Stop emerging ray early if it would re-enter the other mouth cleanly
   const otherCenter = exitedSide === 'A' ? cfg.mouthBCenter : cfg.mouthACenter;
-  const tOther = raySphereEntry(outPos, outDir, otherCenter, cfg.rOut);
-  const tFinal = Math.min(tOutWall, tOther);
+  const tFinal = Math.min(rayToCourtyardWall(outPos, outDir), raySphereEntry(outPos, outDir, otherCenter, cfg.rOut));
   const outEnd = addScaled3(outPos, outDir, tFinal);
-
   return {
     outcome,
     impactB,
-    exteriorSegments: [
-      [[ro[0], ro[2]], [mp[0], mp[2]]],
-      [[outPos[0], outPos[2]], [outEnd[0], outEnd[2]]],
-    ],
+    exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]], [[outPos[0], outPos[2]], [outEnd[0], outEnd[2]]]],
     interiorCurve,
   };
 }
 
-/**
- * Trace a fan of `rayCount` horizontal rays across `halfFovRad` around the camera's forward direction.
- * Only traces when the walker is in exterior flat R^3 (returns empty array inside throat).
- */
+/** Trace one horizontal ray through the single-mouth RP^3 Antipodal Sphere. */
+export function traceSingleRP3Ray(
+  rp3: RP3AntipodalAnomaly,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const cfg = rp3.config;
+  const co = rp3.coeffs;
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], cfg.center[1], origin[2]];
+  const tM = raySphereEntry(ro, rd, cfg.center, cfg.rOut);
+  const tWall = rayToCourtyardWall(ro, rd);
+  if (tM >= tWall || !Number.isFinite(tM)) {
+    const end = addScaled3(ro, rd, tWall);
+    return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+  }
+
+  const mp = addScaled3(ro, rd, tM);
+  const u0 = norm3(sub3(mp, cfg.center));
+  const rad0 = dot3(rd, u0);
+  let ray: RayThroatState = { ell: -co.halfLength + 1e-3, u: u0, vEll: -rad0, vPerp: addScaled3(rd, u0, -rad0) };
+  const impactB = cfg.rOut * len3(ray.vPerp);
+  const L = co.halfLength;
+  const samples: Array<{ ell: number; u: Vec3 }> = [{ ell: ray.ell, u: [...ray.u] }];
+
+  let crossed = false;
+  let exited = false;
+  for (let i = 0; i < 420; i++) {
+    const { r } = evalThroatRadius(co, ray.ell);
+    const h = Math.max(0.015, Math.min(0.14, r * 0.14));
+    const nxt = rk4StepRay(co, ray, h);
+    if (nxt.ell <= -L || nxt.ell >= L) {
+      crossed = nxt.ell >= L;
+      const bnd = crossed ? L : -L;
+      const frac = Math.max(0, Math.min(1, (bnd - ray.ell) / ((nxt.ell - ray.ell) || 1e-9)));
+      ray = rk4StepRay(co, ray, h * frac);
+      samples.push({ ell: bnd, u: [...ray.u] });
+      exited = true;
+      break;
+    }
+    ray = nxt;
+    if (i % 3 === 0) samples.push({ ell: ray.ell, u: [...ray.u] });
+  }
+
+  if (!exited) {
+    return { outcome: 'deflected', impactB, exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]]], interiorCurve: [] };
+  }
+
+  const outU = crossed ? scale3(ray.u, -1) : ray.u;
+  const outPos = addScaled3(cfg.center, outU, cfg.rOut + 0.01);
+  const outDir = crossed
+    ? norm3(addScaled3(scale3(ray.vPerp, -1), outU, ray.vEll))
+    : norm3(addScaled3(ray.vPerp, ray.u, -ray.vEll));
+
+  const interiorCurve: Array<[number, number]> = samples.map((s) => {
+    const frac = -s.ell / L; // +1 at entry -> 0 at waist -> -1 at antipode
+    return [cfg.center[0] + s.u[0] * cfg.rOut * frac, cfg.center[2] + s.u[2] * cfg.rOut * frac];
+  });
+
+  const outEnd = addScaled3(outPos, outDir, rayToCourtyardWall(outPos, outDir));
+  return {
+    outcome: crossed ? 'transmitted' : 'deflected',
+    impactB,
+    exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]], [[outPos[0], outPos[2]], [outEnd[0], outEnd[2]]]],
+    interiorCurve,
+  };
+}
+
+/** Trace one horizontal ray through the Bigger-Inside Bag-of-Gold Bubble. */
+export function traceSingleBagRay(
+  bag: BagOfGoldAnomaly,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const cfg = bag.config;
+  const co = bag.coeffs;
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], cfg.center[1], origin[2]];
+  const tM = raySphereEntry(ro, rd, cfg.center, cfg.rOut);
+  const tWall = rayToCourtyardWall(ro, rd);
+  if (tM >= tWall || !Number.isFinite(tM)) {
+    const end = addScaled3(ro, rd, tWall);
+    return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+  }
+
+  const mp = addScaled3(ro, rd, tM);
+  const u0 = norm3(sub3(mp, cfg.center));
+  const rad0 = dot3(rd, u0);
+  const vPerp0 = addScaled3(rd, u0, -rad0);
+  const vpMag = len3(vPerp0);
+  const b = cfg.rOut * vpMag;
+  const b2 = b * b;
+  const e1 = u0;
+  const e2 = vpMag > 1e-6 ? scale3(vPerp0, 1 / vpMag) : ([0, 0, 0] as Vec3);
+
+  let ell = co.lTotal - 1e-3;
+  let vEll = rad0; // inward (< 0)
+  let phi = 0;
+  let enteredDome = false;
+  const curve: Array<[number, number]> = [[mp[0], mp[2]]];
+
+  for (let i = 0; i < 420; i++) {
+    const p0 = evalBagRadius(co, ell);
+    const rNow = Math.max(0.05, p0.r);
+    const h = Math.max(0.02, Math.min(0.18, rNow * 0.14));
+    const a0 = p0.dr * b2 / (rNow * rNow * rNow);
+    const ellMid = Math.max(0.02, ell + 0.5 * h * vEll + 0.125 * h * h * a0);
+    const pMid = evalBagRadius(co, ellMid);
+    const rMid = Math.max(0.05, pMid.r);
+    const aMid = pMid.dr * b2 / (rMid * rMid * rMid);
+
+    let nxtEll = ell + h * (vEll + 0.5 * h * a0);
+    let nxtVEll = vEll + h * aMid;
+    let nxtPhi = phi + (h * b) / (rMid * rMid);
+
+    // Handle exact radial pass through smooth center origin ell = 0
+    if (nxtEll < 0) {
+      nxtEll = -nxtEll;
+      nxtVEll = -nxtVEll;
+      nxtPhi += Math.PI;
+    }
+    if (nxtEll < co.ell2) enteredDome = true;
+
+    if (nxtEll >= co.lTotal && nxtVEll > 0) {
+      const frac = Math.max(0, Math.min(1, (co.lTotal - ell) / ((nxtEll - ell) || 1e-9)));
+      phi = phi + (nxtPhi - phi) * frac;
+      vEll = vEll + (nxtVEll - vEll) * frac;
+      const uEx = norm3(addScaled3(scale3(e1, Math.cos(phi)), e2, Math.sin(phi)));
+      curve.push([cfg.center[0] + uEx[0] * cfg.rOut, cfg.center[2] + uEx[2] * cfg.rOut]);
+      break;
+    }
+
+    ell = nxtEll;
+    vEll = nxtVEll;
+    phi = nxtPhi;
+    if (i % 4 === 0) {
+      const uS = addScaled3(scale3(e1, Math.cos(phi)), e2, Math.sin(phi));
+      const visR = cfg.rOut * (ell / co.lTotal);
+      curve.push([cfg.center[0] + uS[0] * visR, cfg.center[2] + uS[2] * visR]);
+    }
+  }
+
+  const uEx = norm3(addScaled3(scale3(e1, Math.cos(phi)), e2, Math.sin(phi)));
+  const tEx = addScaled3(scale3(e1, -Math.sin(phi)), e2, Math.cos(phi));
+  const outPos = addScaled3(cfg.center, uEx, cfg.rOut + 0.01);
+  const outDir = norm3(addScaled3(scale3(tEx, b / cfg.rOut), uEx, Math.max(0, vEll)));
+  const outEnd = addScaled3(outPos, outDir, rayToCourtyardWall(outPos, outDir));
+
+  return {
+    outcome: enteredDome ? 'transmitted' : 'deflected',
+    impactB: b,
+    exteriorSegments: [[[ro[0], ro[2]], [mp[0], mp[2]]], [[outPos[0], outPos[2]], [outEnd[0], outEnd[2]]]],
+    interiorCurve: curve,
+  };
+}
+
+/** Trace one horizontal ray around the Branched / Cosmic-String Pillar. */
+export function traceSinglePillarRay(
+  cfg: PillarConfig,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], 1.56, origin[2]];
+  const tCore = rayCircle2DEntry(ro, rd, cfg.coreRadius);
+  const tWall = rayToCourtyardWall(ro, rd);
+  const tStop = Math.min(tCore, tWall);
+
+  if (cfg.mode === 'branch') {
+    const tCut = rayHitHalfPlane(ro, rd, Math.PI, cfg.coreRadius);
+    if (tCut < tStop) {
+      const hp = addScaled3(ro, rd, tCut);
+      const end = addScaled3(ro, rd, tStop);
+      return {
+        outcome: 'transmitted',
+        impactB: Math.hypot(hp[0], hp[2]),
+        exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
+        interiorCurve: [],
+      };
+    }
+    const end = addScaled3(ro, rd, tStop);
+    return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+  }
+
+  // Cosmic string: check hit against East (+thetaLim) or West (-thetaLim) wedge face
+  const defRad = (Math.max(15, Math.min(120, cfg.deficitDeg)) * Math.PI) / 180;
+  const thetaLim = Math.PI - 0.5 * defRad;
+  const tPos = rayHitHalfPlane(ro, rd, thetaLim, cfg.coreRadius);
+  const tNeg = rayHitHalfPlane(ro, rd, -thetaLim, cfg.coreRadius);
+  const tCut = Math.min(tPos, tNeg);
+
+  if (tCut < tStop) {
+    const hitPosFace = tPos <= tNeg;
+    const rotRad = (hitPosFace ? 1 : -1) * defRad;
+    const hp = addScaled3(ro, rd, tCut);
+    const rotPos = rotateAroundYTheta(hp, rotRad);
+    const rotDir = rotateAroundYTheta(rd, rotRad);
+    const t2 = Math.min(rayCircle2DEntry(rotPos, rotDir, cfg.coreRadius), rayToCourtyardWall(rotPos, rotDir));
+    const end2 = addScaled3(rotPos, rotDir, t2);
+    return {
+      outcome: 'deflected',
+      impactB: Math.hypot(hp[0], hp[2]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[rotPos[0], rotPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [rotPos[0], rotPos[2]]],
+    };
+  }
+
+  const end = addScaled3(ro, rd, tStop);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace a horizontal ray fan for ANY active anomaly in a LocalSurgeryWorld. */
+export function traceWorldRayFan(
+  world: LocalSurgeryWorld,
+  eyePos: Vec3,
+  fwd: Vec3,
+  right: Vec3,
+  rayCount = 13,
+  halfFovRad = 0.44,
+): TracedFanRay[] {
+  const fHoriz = norm3([fwd[0], 0, fwd[2]]);
+  const rHoriz = norm3([right[0], 0, right[2]]);
+  const rays: TracedFanRay[] = [];
+  const n = Math.max(3, rayCount);
+  const kind = world.anomalyKind;
+
+  for (let i = 0; i < n; i++) {
+    const frac = (i / (n - 1)) * 2 - 1;
+    const ang = frac * halfFovRad;
+    const ca = Math.cos(ang);
+    const sa = Math.sin(ang);
+    const dir: Vec3 = [ca * fHoriz[0] + sa * rHoriz[0], 0, ca * fHoriz[2] + sa * rHoriz[2]];
+
+    if (kind === 'wormhole') rays.push(traceSingleHorizontalRay(world.wormhole, eyePos, dir));
+    else if (kind === 'rp3') rays.push(traceSingleRP3Ray(world.rp3, eyePos, dir));
+    else if (kind === 'bag') rays.push(traceSingleBagRay(world.bag, eyePos, dir));
+    else rays.push(traceSinglePillarRay(world.pillar, eyePos, dir));
+  }
+  return rays;
+}
+
+/** Backwards-compatible helper used directly by wormhole unit tests. */
 export function traceCameraRayFan(
   wh: SmoothWormholeAnomaly,
   eyePos: Vec3,
@@ -210,15 +429,11 @@ export function traceCameraRayFan(
   const rays: TracedFanRay[] = [];
   const n = Math.max(3, rayCount);
   for (let i = 0; i < n; i++) {
-    const frac = (i / (n - 1)) * 2 - 1; // -1 .. +1
+    const frac = (i / (n - 1)) * 2 - 1;
     const ang = frac * halfFovRad;
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    const dir: Vec3 = [
-      ca * fHoriz[0] + sa * rHoriz[0],
-      0,
-      ca * fHoriz[2] + sa * rHoriz[2],
-    ];
+    const dir: Vec3 = [ca * fHoriz[0] + sa * rHoriz[0], 0, ca * fHoriz[2] + sa * rHoriz[2]];
     rays.push(traceSingleHorizontalRay(wh, eyePos, dir));
   }
   return rays;

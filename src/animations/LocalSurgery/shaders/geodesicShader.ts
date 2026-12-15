@@ -179,18 +179,33 @@ uniform vec3 uThUpPerp;
 uniform float uThFwdEll;
 uniform vec3 uThFwdPerp;
 
-// Smooth C^2 wormhole throat parameters (exact match with math/throatMetric.ts)
-uniform vec3 uMouthA;           // (0, 1.56, +2.85)
-uniform vec3 uMouthB;           // (0, 1.56, -2.85)
-uniform float uROut;            // 2.60
-uniform float uRMin;            // adjustable waist radius
+// Multi-anomaly mode:
+//   0 = Wormhole throat (2 mouths), 1 = RP^3 Antipodal Sphere (1 mouth),
+//   2 = Bigger-Inside Bubble (Wheeler Bag of Gold, 1 mouth),
+//   3 = 2-Sheet Branched Pillar, 4 = Cosmic-String Cone Pillar
+uniform float uAnomalyKind;
+
+// Smooth C^2 wormhole / RP^3 throat parameters (exact match with math/throatMetric.ts)
+uniform vec3 uMouthA;           // (0, 1.56, +2.85) or (0, 1.56, 0) for single-mouth anomalies
+uniform vec3 uMouthB;           // (0, 1.56, -2.85) or (0, 1.56, 0) for RP^3
+uniform float uROut;            // 1.50 (naked) or 2.60 (stone room)
+uniform float uRMin;            // adjustable waist radius (or rNeck for Bag of Gold)
 uniform float uHalfL;           // L
 uniform vec3 uPolyABC;          // (a, b, c)
-uniform vec3 uGluing;           // (-1, 1, -1) non-orientable or (+1, 1, -1) orientable
+uniform vec3 uGluing;           // (-1, 1, -1) non-orientable, (+1, 1, -1) orientable, (-1, -1, -1) RP^3
 uniform float uPavilionWalls;   // 1.0 = architectural stone chamber, 0.0 = naked mouths
 uniform float uAperture;        // 0.60
-uniform float uShowCritRing;    // 1.0 = subtle gold hairline at photon sphere b = rMin & outer rim b = rOut
+uniform float uShowCritRing;    // 1.0 = gold hairline at photon sphere b = rMin (or b = rNeck for Bag)
 uniform float uQuality;         // 0..3
+
+// Bigger-Inside Bag of Gold profile parameters (exact match with math/bagAnomaly.ts)
+uniform vec4 uBagParams;        // (bellyR, rNeck, ell1, lCap)
+uniform vec4 uBagParams2;       // (ell2, lOut, lTotal, dR)
+
+// Branched / Cosmic-String Pillar parameters (exact match with math/pillarAnomaly.ts)
+uniform float uPillarCore;      // central carved marble column radius (0.58 m)
+uniform float uDeficitRad;      // cosmic-string cone deficit angle in radians
+uniform float uCamSheet;        // camera current sheet (0.0 or 1.0)
 
 // Lighting & atmosphere
 uniform vec3 uSunDir;
@@ -204,11 +219,12 @@ uniform float uExposure;
 // Crisp sign / clock / compass / marker atlas (4x2 tiles)
 uniform sampler2D uAtlas;
 
-// Up to 8 user-placed persistent chiral F-markers
+// Up to 8 user-placed persistent chiral F-markers (filtered by sheet!)
 uniform int uMarkerCount;
 uniform vec3 uMarkerPos[8];
 uniform vec3 uMarkerFwd[8];
 uniform vec3 uMarkerRight[8];
+uniform float uMarkerSheet[8];
 
 const float INF = 1e20;
 const float COURT_HALF = 17.5;
@@ -240,6 +256,59 @@ vec2 evalProfile(float ell) {
   float r = uRMin + s2 * (uPolyABC.x + s2 * (uPolyABC.y + s2 * uPolyABC.z));
   float dr = s * (2.0 * uPolyABC.x + s2 * (4.0 * uPolyABC.y + s2 * 6.0 * uPolyABC.z)) * invL;
   return vec2(r, dr);
+}
+
+// ── Exact 3-piece Wheeler Bag of Gold radial profile r(ell) and r'(ell) ──
+
+vec2 evalBagProfile(float ell) {
+  float bellyR = uBagParams.x;
+  float rNeck  = uBagParams.y;
+  float ell1   = uBagParams.z;
+  float lCap   = uBagParams.w;
+  float ell2   = uBagParams2.x;
+  float lOut   = uBagParams2.y;
+  float lTotal = uBagParams2.z;
+  float dR     = uBagParams2.w;
+
+  float l = clamp(ell, 0.0, lTotal);
+  if (l <= ell1) {
+    float th = l / bellyR;
+    return vec2(bellyR * sin(th), cos(th));
+  }
+  if (l <= ell2) {
+    float t = (l - ell1) / lCap;
+    float ang = 3.14159265 * t;
+    float halfSpan = 0.5 * (bellyR - rNeck);
+    float mid = 0.5 * (bellyR + rNeck);
+    return vec2(
+      mid + halfSpan * cos(ang),
+      -halfSpan * (3.14159265 / lCap) * sin(ang)
+    );
+  }
+  float s = (l - ell2) / lOut;
+  float s2 = s * s;
+  float r = rNeck + dR * s2 * (0.75 + s2 * (0.5 - 0.25 * s2));
+  float dr = 0.5 * s * (1.5 + s2 * (2.0 - 1.5 * s2));
+  return vec2(r, dr);
+}
+
+// ── Pillar rotation & vertical radial half-plane intersection ──
+
+vec3 rotYTheta(vec3 v, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c);
+}
+
+float rayHitHalfPlane(vec3 ro, vec3 rd, float planeTheta, float rCore) {
+  vec2 d = vec2(sin(planeTheta), cos(planeTheta));
+  vec2 n = vec2(d.y, -d.x);
+  float denom = dot(rd.xz, n);
+  if (abs(denom) < 1e-7) return INF;
+  float t = -dot(ro.xz, n) / denom;
+  if (t <= 0.0005) return INF;
+  vec2 h = ro.xz + rd.xz * t;
+  return dot(h, d) > rCore ? t : INF;
 }
 
 // ── Atlas tile lookup (col 0..3, row 0 = top half / row 1 = bottom half) ──
@@ -361,22 +430,31 @@ void considerBox(
 }
 
 // Lightweight analytic shadow ray (only major occluders, no UVs/markers/floor -> tiny shader IR!)
-float traceSunShadow(vec3 ro, vec3 rd) {
+float traceSunShadow(vec3 ro, vec3 rd, float raySheet) {
   vec3 n;
-  if (uPavilionWalls > 0.5) {
+  if (uAnomalyKind < 0.5 && uPavilionWalls > 0.5) {
     if (hitAABB(ro, rd, vec3(-2.75, 0.0, -5.65), vec3(-1.56, 4.34, 5.65), n) < 42.0) return 0.16;
     if (hitAABB(ro, rd, vec3( 1.56, 0.0, -5.65), vec3( 2.75, 4.34, 5.65), n) < 42.0) return 0.16;
     if (hitAABB(ro, rd, vec3(-1.56, 3.12, -5.65), vec3( 1.56, 4.34, 5.65), n) < 42.0) return 0.16;
   }
-  if (hitAABB(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 10.1, -0.4), n) < 42.0) return 0.16;
-  if (hitAABB(ro, rd, vec3(8.3, 0.0, 0.3), vec3(10.7, 2.55, 2.7), n) < 42.0) return 0.16;
-  if (hitAABB(ro, rd, vec3(-4.55, 0.0, -12.25), vec3(-3.05, 5.55, -10.75), n) < 42.0) return 0.16;
-  if (hitAABB(ro, rd, vec3(0.10, 0.0, -11.84), vec3(3.70, 3.26, -11.48), n) < 42.0) return 0.16;
-  if (hitSphere(ro, rd, vec3(6.2, 3.15, -10.0), 1.25).x < 42.0) return 0.22;
+  if (uAnomalyKind > 2.5) {
+    if (hitCylinderY(ro, rd, vec2(0.0, 0.0), 0.0, 5.25, uPillarCore, n) < 42.0) return 0.18;
+  }
+  if (raySheet < 0.5) {
+    if (hitAABB(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 10.1, -0.4), n) < 42.0) return 0.16;
+    if (hitAABB(ro, rd, vec3(8.3, 0.0, 0.3), vec3(10.7, 2.55, 2.7), n) < 42.0) return 0.16;
+    if (hitAABB(ro, rd, vec3(-4.55, 0.0, -12.25), vec3(-3.05, 5.55, -10.75), n) < 42.0) return 0.16;
+    if (hitAABB(ro, rd, vec3(0.10, 0.0, -11.84), vec3(3.70, 3.26, -11.48), n) < 42.0) return 0.16;
+    if (hitSphere(ro, rd, vec3(6.2, 3.15, -10.0), 1.25).x < 42.0) return 0.22;
+  } else {
+    if (hitAABB(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 9.2, -0.4), n) < 42.0) return 0.16;
+    if (hitAABB(ro, rd, vec3(8.2, 0.0, 0.8), vec3(10.8, 6.1, 2.2), n) < 42.0) return 0.16;
+    if (hitAABB(ro, rd, vec3(-5.5, 0.0, -12.8), vec3(-2.9, 4.2, -10.2), n) < 42.0) return 0.16;
+  }
   return 1.0;
 }
 
-Hit traceExterior(vec3 ro, vec3 rd) {
+Hit traceExterior(vec3 ro, vec3 rd, float raySheet) {
   Hit h;
   h.t = INF;
   h.pos = vec3(0.0);
@@ -384,12 +462,17 @@ Hit traceExterior(vec3 ro, vec3 rd) {
   h.mat = 0;
   h.uv = vec2(0.0);
 
+  bool isCosmic = uAnomalyKind > 3.5;
+
   // 1. Courtyard floor plane y = 0
   if (rd.y < -1e-6 && ro.y > 0.0005) {
     float tf = -ro.y / rd.y;
     if (tf > 0.0005 && tf < h.t) {
       vec3 fp = ro + rd * tf;
-      if (abs(fp.x) <= COURT_HALF + 0.5 && abs(fp.z) <= COURT_HALF + 0.5) {
+      bool inCourt = isCosmic
+        ? (dot(fp.xz, fp.xz) <= (COURT_HALF + 0.5) * (COURT_HALF + 0.5))
+        : (abs(fp.x) <= COURT_HALF + 0.5 && abs(fp.z) <= COURT_HALF + 0.5);
+      if (inCourt) {
         h.t = tf;
         h.pos = fp;
         h.nrm = vec3(0.0, 1.0, 0.0);
@@ -398,8 +481,8 @@ Hit traceExterior(vec3 ro, vec3 rd) {
     }
   }
 
-  // 2. Central Stone Pavilion (hollow portal tunnel |x|<1.56, y<3.12 leading straight into Mouths A & B!)
-  if (uPavilionWalls > 0.5) {
+  // 2. Central Stone Pavilion (ONLY in Wormhole + Stone Room mode)
+  if (uAnomalyKind < 0.5 && uPavilionWalls > 0.5) {
     considerBox(ro, rd, vec3(-2.75, 0.0, -5.65), vec3(-1.56, 4.18, 5.65), 2, h);
     considerBox(ro, rd, vec3( 1.56, 0.0, -5.65), vec3( 2.75, 4.18, 5.65), 2, h);
     considerBox(ro, rd, vec3(-1.56, 3.12, -5.65), vec3( 1.56, 4.18, 5.65), 2, h);
@@ -423,137 +506,226 @@ Hit traceExterior(vec3 ro, vec3 rd) {
     }
   }
 
+  // 2b. Central Carved Fluted Marble & Bronze Defect Column (Pillar modes 3 & 4)
+  if (uAnomalyKind > 2.5) {
+    vec3 n;
+    float tPlinth = hitCylinderY(ro, rd, vec2(0.0, 0.0), 0.0, 0.42, uPillarCore + 0.18, n);
+    if (tPlinth < h.t) { h.t = tPlinth; h.pos = ro + rd * tPlinth; h.nrm = n; h.mat = 3; }
+    float tShaft = hitCylinderY(ro, rd, vec2(0.0, 0.0), 0.42, 4.95, uPillarCore, n);
+    if (tShaft < h.t) { h.t = tShaft; h.pos = ro + rd * tShaft; h.nrm = n; h.mat = 21; }
+    float tCap = hitCylinderY(ro, rd, vec2(0.0, 0.0), 4.95, 5.26, uPillarCore + 0.18, n);
+    if (tCap < h.t) { h.t = tCap; h.pos = ro + rd * tCap; h.nrm = n; h.mat = 3; }
+    vec2 spFin = hitSphere(ro, rd, vec3(0.0, 5.56, 0.0), 0.28);
+    if (spFin.x > 0.0005 && spFin.x < h.t) {
+      h.t = spFin.x; h.pos = ro + rd * spFin.x; h.nrm = normalize(h.pos - vec3(0.0, 5.56, 0.0)); h.mat = 5;
+    }
+  }
+
   // 3. Courtyard perimeter low limestone garden walls + bronze coping
-  considerBox(ro, rd, vec3(-18.0, 0.0, -18.0), vec3( 18.0, 2.75, -17.35), 2, h);
-  considerBox(ro, rd, vec3(-18.0, 0.0,  17.35), vec3( 18.0, 2.75,  18.0), 2, h);
-  considerBox(ro, rd, vec3(-18.0, 0.0, -17.35), vec3(-17.35, 2.75, 17.35), 2, h);
-  considerBox(ro, rd, vec3( 17.35, 0.0, -17.35), vec3( 18.0, 2.75, 17.35), 2, h);
-  considerBox(ro, rd, vec3(-18.05, 2.75, -18.05), vec3( 18.05, 2.88, -17.30), 3, h);
-  considerBox(ro, rd, vec3(-18.05, 2.75,  17.30), vec3( 18.05, 2.88,  18.05), 3, h);
-  considerBox(ro, rd, vec3(-18.05, 2.75, -17.30), vec3(-17.30, 2.88,  17.30), 3, h);
-  considerBox(ro, rd, vec3( 17.30, 2.75, -17.30), vec3( 18.05, 2.88,  17.30), 3, h);
-
-  // 4. WEST LANDMARK: Tall terracotta Clock Tower at (-9.5, y, -2.0) with readable analog clocks!
-  considerBox(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 8.6, -0.4), 4, h);
-  considerBox(ro, rd, vec3(-11.35, 8.6, -3.85), vec3(-7.65, 9.0, -0.15), 3, h);
-  considerBox(ro, rd, vec3(-10.5, 9.0, -3.0), vec3(-8.5, 10.1, -1.0), 4, h);
-  {
-    vec3 n;
-    float tc = hitCylinderY(ro, rd, vec2(-9.5, -2.0), 10.1, 11.6, 0.14, n);
-    if (tc < h.t) { h.t = tc; h.pos = ro + rd * tc; h.nrm = n; h.mat = 5; }
-    float tCE = hitAABB(ro, rd, vec3(-7.92, 5.1, -3.15), vec3(-7.82, 7.4, -0.85), n);
-    if (tCE < h.t) {
-      vec3 p = ro + rd * tCE;
-      h.t = tCE; h.pos = p; h.nrm = n;
-      if (n.x > 0.5) { h.mat = 14; h.uv = vec2((-0.85 - p.z) / 2.30, (p.y - 5.1) / 2.30); }
-      else { h.mat = 3; }
+  if (isCosmic) {
+    // Strictly rotation-invariant circular perimeter wall so the cosmic-string gluing has ZERO seam!
+    vec2 oc = ro.xz;
+    float a = dot(rd.xz, rd.xz);
+    if (a > 1e-8) {
+      float b = dot(oc, rd.xz);
+      float c = dot(oc, oc) - COURT_HALF * COURT_HALF;
+      float disc = b * b - a * c;
+      if (disc >= 0.0) {
+        float tW = (-b + sqrt(disc)) / a;
+        if (tW > 0.0005 && tW < h.t) {
+          vec3 wp = ro + rd * tW;
+          if (wp.y >= 0.0 && wp.y <= 2.88) {
+            h.t = tW;
+            h.pos = wp;
+            h.nrm = normalize(vec3(-wp.x, 0.0, -wp.z));
+            h.mat = wp.y > 2.75 ? 3 : 2;
+          }
+        }
+      }
     }
-    float tCS = hitAABB(ro, rd, vec3(-10.65, 5.1, -0.42), vec3(-8.35, 7.4, -0.32), n);
-    if (tCS < h.t) {
-      vec3 p = ro + rd * tCS;
-      h.t = tCS; h.pos = p; h.nrm = n;
-      if (n.z > 0.5) { h.mat = 13; h.uv = vec2((p.x + 10.65) / 2.30, (p.y - 5.1) / 2.30); }
-      else { h.mat = 3; }
-    }
-    float tWE = hitAABB(ro, rd, vec3(-7.92, 1.75, -2.95), vec3(-7.82, 3.35, -1.05), n);
-    if (tWE < h.t) {
-      vec3 p = ro + rd * tWE;
-      h.t = tWE; h.pos = p; h.nrm = n;
-      if (n.x > 0.5) { h.mat = 15; h.uv = vec2((-1.05 - p.z) / 1.90, (p.y - 1.75) / 1.60); }
-      else { h.mat = 3; }
-    }
-    float tWS = hitAABB(ro, rd, vec3(-10.45, 1.75, -0.42), vec3(-8.55, 3.35, -0.32), n);
-    if (tWS < h.t) {
-      vec3 p = ro + rd * tWS;
-      h.t = tWS; h.pos = p; h.nrm = n;
-      if (n.z > 0.5) { h.mat = 15; h.uv = vec2((p.x + 10.45) / 1.90, (p.y - 1.75) / 1.60); }
-      else { h.mat = 3; }
-    }
+  } else {
+    considerBox(ro, rd, vec3(-18.0, 0.0, -18.0), vec3( 18.0, 2.75, -17.35), 2, h);
+    considerBox(ro, rd, vec3(-18.0, 0.0,  17.35), vec3( 18.0, 2.75,  18.0), 2, h);
+    considerBox(ro, rd, vec3(-18.0, 0.0, -17.35), vec3(-17.35, 2.75, 17.35), 2, h);
+    considerBox(ro, rd, vec3( 17.35, 0.0, -17.35), vec3( 18.0, 2.75, 17.35), 2, h);
+    considerBox(ro, rd, vec3(-18.05, 2.75, -18.05), vec3( 18.05, 2.88, -17.30), 3, h);
+    considerBox(ro, rd, vec3(-18.05, 2.75,  17.30), vec3( 18.05, 2.88,  18.05), 3, h);
+    considerBox(ro, rd, vec3(-18.05, 2.75, -17.30), vec3(-17.30, 2.88,  17.30), 3, h);
+    considerBox(ro, rd, vec3( 17.30, 2.75, -17.30), vec3( 18.05, 2.88,  17.30), 3, h);
   }
 
-  // 5. EAST LANDMARK: Gleaming Brass Armillary / Sundial Spire at (+9.5, y, +1.5)
-  considerBox(ro, rd, vec3(8.3, 0.0, 0.3), vec3(10.7, 2.35, 2.7), 2, h);
-  considerBox(ro, rd, vec3(8.15, 2.35, 0.15), vec3(10.85, 2.55, 2.85), 3, h);
-  considerBox(ro, rd, vec3(9.38, 5.1, -0.45), vec3(9.62, 5.38, 1.5), 5, h);
-  {
-    vec3 n;
-    float tc = hitCylinderY(ro, rd, vec2(9.5, 1.5), 2.55, 6.2, 0.28, n);
-    if (tc < h.t) { h.t = tc; h.pos = ro + rd * tc; h.nrm = n; h.mat = 5; }
-    vec2 sp = hitSphere(ro, rd, vec3(9.5, 6.85, 1.5), 0.72);
-    if (sp.x > 0.0005 && sp.x < h.t) {
-      h.t = sp.x; h.pos = ro + rd * sp.x; h.nrm = normalize(h.pos - vec3(9.5, 6.85, 1.5)); h.mat = 5;
+  if (raySheet < 0.5) {
+    // 4. SHEET 1 WEST LANDMARK: Tall terracotta Clock Tower at (-9.5, y, -2.0) with readable analog clocks!
+    considerBox(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 8.6, -0.4), 4, h);
+    considerBox(ro, rd, vec3(-11.35, 8.6, -3.85), vec3(-7.65, 9.0, -0.15), 3, h);
+    considerBox(ro, rd, vec3(-10.5, 9.0, -3.0), vec3(-8.5, 10.1, -1.0), 4, h);
+    {
+      vec3 n;
+      float tc = hitCylinderY(ro, rd, vec2(-9.5, -2.0), 10.1, 11.6, 0.14, n);
+      if (tc < h.t) { h.t = tc; h.pos = ro + rd * tc; h.nrm = n; h.mat = 5; }
+      float tCE = hitAABB(ro, rd, vec3(-7.92, 5.1, -3.15), vec3(-7.82, 7.4, -0.85), n);
+      if (tCE < h.t) {
+        vec3 p = ro + rd * tCE;
+        h.t = tCE; h.pos = p; h.nrm = n;
+        if (n.x > 0.5) { h.mat = 14; h.uv = vec2((-0.85 - p.z) / 2.30, (p.y - 5.1) / 2.30); }
+        else { h.mat = 3; }
+      }
+      float tCS = hitAABB(ro, rd, vec3(-10.65, 5.1, -0.42), vec3(-8.35, 7.4, -0.32), n);
+      if (tCS < h.t) {
+        vec3 p = ro + rd * tCS;
+        h.t = tCS; h.pos = p; h.nrm = n;
+        if (n.z > 0.5) { h.mat = 13; h.uv = vec2((p.x + 10.65) / 2.30, (p.y - 5.1) / 2.30); }
+        else { h.mat = 3; }
+      }
+      float tWE = hitAABB(ro, rd, vec3(-7.92, 1.75, -2.95), vec3(-7.82, 3.35, -1.05), n);
+      if (tWE < h.t) {
+        vec3 p = ro + rd * tWE;
+        h.t = tWE; h.pos = p; h.nrm = n;
+        if (n.x > 0.5) { h.mat = 15; h.uv = vec2((-1.05 - p.z) / 1.90, (p.y - 1.75) / 1.60); }
+        else { h.mat = 3; }
+      }
+      float tWS = hitAABB(ro, rd, vec3(-10.45, 1.75, -0.42), vec3(-8.55, 3.35, -0.32), n);
+      if (tWS < h.t) {
+        vec3 p = ro + rd * tWS;
+        h.t = tWS; h.pos = p; h.nrm = n;
+        if (n.z > 0.5) { h.mat = 15; h.uv = vec2((p.x + 10.45) / 1.90, (p.y - 1.75) / 1.60); }
+        else { h.mat = 3; }
+      }
     }
-    float tEW = hitAABB(ro, rd, vec3(8.22, 0.55, 0.65), vec3(8.32, 2.05, 2.35), n);
-    if (tEW < h.t) {
-      vec3 p = ro + rd * tEW;
-      h.t = tEW; h.pos = p; h.nrm = n;
-      if (n.x < -0.5) { h.mat = 16; h.uv = vec2((p.z - 0.65) / 1.70, (p.y - 0.55) / 1.50); }
-      else { h.mat = 3; }
+
+    // 5. SHEET 1 EAST LANDMARK: Gleaming Brass Armillary / Sundial Spire at (+9.5, y, +1.5)
+    considerBox(ro, rd, vec3(8.3, 0.0, 0.3), vec3(10.7, 2.35, 2.7), 2, h);
+    considerBox(ro, rd, vec3(8.15, 2.35, 0.15), vec3(10.85, 2.55, 2.85), 3, h);
+    considerBox(ro, rd, vec3(9.38, 5.1, -0.45), vec3(9.62, 5.38, 1.5), 5, h);
+    {
+      vec3 n;
+      float tc = hitCylinderY(ro, rd, vec2(9.5, 1.5), 2.55, 6.2, 0.28, n);
+      if (tc < h.t) { h.t = tc; h.pos = ro + rd * tc; h.nrm = n; h.mat = 5; }
+      vec2 sp = hitSphere(ro, rd, vec3(9.5, 6.85, 1.5), 0.72);
+      if (sp.x > 0.0005 && sp.x < h.t) {
+        h.t = sp.x; h.pos = ro + rd * sp.x; h.nrm = normalize(h.pos - vec3(9.5, 6.85, 1.5)); h.mat = 5;
+      }
+      float tEW = hitAABB(ro, rd, vec3(8.22, 0.55, 0.65), vec3(8.32, 2.05, 2.35), n);
+      if (tEW < h.t) {
+        vec3 p = ro + rd * tEW;
+        h.t = tEW; h.pos = p; h.nrm = n;
+        if (n.x < -0.5) { h.mat = 16; h.uv = vec2((p.z - 0.65) / 1.70, (p.y - 0.55) / 1.50); }
+        else { h.mat = 3; }
+      }
+      float tES = hitAABB(ro, rd, vec3(8.65, 0.55, 2.68), vec3(10.35, 2.05, 2.78), n);
+      if (tES < h.t) {
+        vec3 p = ro + rd * tES;
+        h.t = tES; h.pos = p; h.nrm = n;
+        if (n.z > 0.5) { h.mat = 16; h.uv = vec2((p.x - 8.65) / 1.70, (p.y - 0.55) / 1.50); }
+        else { h.mat = 3; }
+      }
     }
-    float tES = hitAABB(ro, rd, vec3(8.65, 0.55, 2.68), vec3(10.35, 2.05, 2.78), n);
-    if (tES < h.t) {
-      vec3 p = ro + rd * tES;
-      h.t = tES; h.pos = p; h.nrm = n;
-      if (n.z > 0.5) { h.mat = 16; h.uv = vec2((p.x - 8.65) / 1.70, (p.y - 0.55) / 1.50); }
-      else { h.mat = 3; }
+
+    // 6. SHEET 1 NORTH COURTYARD: Cobalt Obelisk (left), HELLO Sign Stand (right), Cedar Tree (far right)
+    considerBox(ro, rd, vec3(-4.55, 0.0, -12.25), vec3(-3.05, 0.75, -10.75), 2, h);
+    considerBox(ro, rd, vec3(-4.28, 0.75, -11.98), vec3(-3.32, 4.95, -11.02), 6, h);
+    considerBox(ro, rd, vec3(-4.08, 4.95, -11.78), vec3(-3.52, 5.55, -11.22), 5, h);
+
+    considerBox(ro, rd, vec3(0.10, 0.0, -11.78), vec3(0.32, 3.15, -11.54), 7, h);
+    considerBox(ro, rd, vec3(3.48, 0.0, -11.78), vec3(3.70, 3.15, -11.54), 7, h);
+    considerBox(ro, rd, vec3(0.05, 3.05, -11.84), vec3(3.75, 3.26, -11.48), 3, h);
+    {
+      vec3 n;
+      float tH = hitAABB(ro, rd, vec3(0.28, 1.48, -11.74), vec3(3.52, 3.06, -11.56), n);
+      if (tH < h.t) {
+        vec3 p = ro + rd * tH;
+        h.t = tH; h.pos = p; h.nrm = n;
+        if (abs(n.z) > 0.5) {
+          h.mat = 10;
+          float uSign = n.z > 0.5 ? (p.x - 0.28) / 3.24 : (3.52 - p.x) / 3.24;
+          h.uv = vec2(uSign, (p.y - 1.48) / 1.58);
+        } else { h.mat = 3; }
+      }
     }
+
+    considerBox(ro, rd, vec3(5.45, 0.0, -10.75), vec3(6.95, 0.85, -9.25), 2, h);
+    {
+      vec3 n;
+      float tt = hitCylinderY(ro, rd, vec2(6.2, -10.0), 0.85, 2.3, 0.22, n);
+      if (tt < h.t) { h.t = tt; h.pos = ro + rd * tt; h.nrm = n; h.mat = 7; }
+      vec2 sp1 = hitSphere(ro, rd, vec3(6.2, 3.15, -10.0), 1.25);
+      if (sp1.x > 0.0005 && sp1.x < h.t) {
+        h.t = sp1.x; h.pos = ro + rd * sp1.x; h.nrm = normalize(h.pos - vec3(6.2, 3.15, -10.0)); h.mat = 8;
+      }
+      vec2 sp2 = hitSphere(ro, rd, vec3(6.2, 4.35, -10.0), 0.85);
+      if (sp2.x > 0.0005 && sp2.x < h.t) {
+        h.t = sp2.x; h.pos = ro + rd * sp2.x; h.nrm = normalize(h.pos - vec3(6.2, 4.35, -10.0)); h.mat = 8;
+      }
+    }
+
+    // 7. SHEET 1 SOUTH COURTYARD asymmetric wooden bench + brass lantern post
+    considerBox(ro, rd, vec3(3.8, 0.48, 7.6), vec3(5.6, 0.58, 8.2), 7, h);
+    considerBox(ro, rd, vec3(3.92, 0.0, 7.68), vec3(4.12, 0.48, 8.12), 3, h);
+    considerBox(ro, rd, vec3(5.28, 0.0, 7.68), vec3(5.48, 0.48, 8.12), 3, h);
+    {
+      vec3 n;
+      float tp = hitCylinderY(ro, rd, vec2(5.95, 7.9), 0.0, 2.85, 0.08, n);
+      if (tp < h.t) { h.t = tp; h.pos = ro + rd * tp; h.nrm = n; h.mat = 3; }
+      vec2 lg = hitSphere(ro, rd, vec3(5.95, 3.02, 7.9), 0.22);
+      if (lg.x > 0.0005 && lg.x < h.t) {
+        h.t = lg.x; h.pos = ro + rd * lg.x; h.nrm = normalize(h.pos - vec3(5.95, 3.02, 7.9)); h.mat = 5;
+      }
+    }
+  } else {
+    // ── SHEET 2 LANDMARKS (2-Sheet Branched Cover: completely different monuments, zero seam!) ──
+    // West (-9.5, -2.0): Tiered Emerald-Jade Pagoda Tower with silver cornices & lantern sphere
+    considerBox(ro, rd, vec3(-11.1, 0.0, -3.6), vec3(-7.9, 3.5, -0.4), 18, h);
+    considerBox(ro, rd, vec3(-11.4, 3.5, -3.9), vec3(-7.6, 3.85, -0.1), 19, h);
+    considerBox(ro, rd, vec3(-10.6, 3.85, -3.1), vec3(-8.4, 6.7, -0.9), 18, h);
+    considerBox(ro, rd, vec3(-10.9, 6.7, -3.4), vec3(-8.1, 7.05, -0.6), 19, h);
+    considerBox(ro, rd, vec3(-10.1, 7.05, -2.6), vec3(-8.9, 9.1, -1.4), 18, h);
+    {
+      vec2 spJ = hitSphere(ro, rd, vec3(-9.5, 9.85, -2.0), 0.65);
+      if (spJ.x > 0.0005 && spJ.x < h.t) {
+        h.t = spJ.x; h.pos = ro + rd * spJ.x; h.nrm = normalize(h.pos - vec3(-9.5, 9.85, -2.0)); h.mat = 19;
+      }
+    }
+
+    // East (+9.5, +1.5): Dark Obsidian & Gold Triumphal Archway framing a hovering golden orb
+    considerBox(ro, rd, vec3(8.35, 0.0, 0.85), vec3(9.05, 5.4, 2.15), 20, h);
+    considerBox(ro, rd, vec3(9.95, 0.0, 0.85), vec3(10.65, 5.4, 2.15), 20, h);
+    considerBox(ro, rd, vec3(8.15, 5.4, 0.70), vec3(10.85, 6.15, 2.30), 5, h);
+    {
+      vec2 spG = hitSphere(ro, rd, vec3(9.5, 3.7, 1.5), 0.62);
+      if (spG.x > 0.0005 && spG.x < h.t) {
+        h.t = spG.x; h.pos = ro + rd * spG.x; h.nrm = normalize(h.pos - vec3(9.5, 3.7, 1.5)); h.mat = 5;
+      }
+    }
+
+    // North-West (-4.2, -11.5): Stepped Terracotta & Gold Ziggurat Pyramid (replaces Cobalt Obelisk!)
+    considerBox(ro, rd, vec3(-5.5, 0.0, -12.8), vec3(-2.9, 1.45, -10.2), 4, h);
+    considerBox(ro, rd, vec3(-5.0, 1.45, -12.3), vec3(-3.4, 2.90, -10.7), 4, h);
+    considerBox(ro, rd, vec3(-4.6, 2.90, -11.9), vec3(-3.8, 4.30, -11.1), 5, h);
+
+    // North-East (+3.2, -11.5): Twin Emerald-Jade Columns + Golden Architrave (replaces HELLO sign!)
+    {
+      vec3 n;
+      float c1 = hitCylinderY(ro, rd, vec2(1.6, -11.5), 0.0, 4.4, 0.38, n);
+      if (c1 < h.t) { h.t = c1; h.pos = ro + rd * c1; h.nrm = n; h.mat = 18; }
+      float c2 = hitCylinderY(ro, rd, vec2(4.8, -11.5), 0.0, 4.4, 0.38, n);
+      if (c2 < h.t) { h.t = c2; h.pos = ro + rd * c2; h.nrm = n; h.mat = 18; }
+    }
+    considerBox(ro, rd, vec3(1.1, 4.4, -12.0), vec3(5.3, 5.05, -11.0), 5, h);
+    // Silver-capped Obsidian Obelisk at (+6.4, -9.8) (replaces Cedar Tree!)
+    considerBox(ro, rd, vec3(5.75, 0.0, -10.45), vec3(7.05, 0.75, -9.15), 19, h);
+    considerBox(ro, rd, vec3(6.00, 0.75, -10.20), vec3(6.80, 5.20, -9.40), 20, h);
+    considerBox(ro, rd, vec3(6.16, 5.20, -10.04), vec3(6.64, 5.85, -9.56), 19, h);
+
+    // South-West (-4.8, +8.0): Marble & Cobalt Reflecting Pool (replaces South-East Bench!)
+    considerBox(ro, rd, vec3(-6.1, 0.0, 6.7), vec3(-3.5, 0.52, 9.3), 2, h);
+    considerBox(ro, rd, vec3(-5.85, 0.52, 6.95), vec3(-3.75, 0.60, 9.05), 6, h);
   }
 
-  // 6. NORTH COURTYARD: Cobalt Obelisk (left), HELLO Sign Stand (right), Cedar Tree (far right)
-  considerBox(ro, rd, vec3(-4.55, 0.0, -12.25), vec3(-3.05, 0.75, -10.75), 2, h);
-  considerBox(ro, rd, vec3(-4.28, 0.75, -11.98), vec3(-3.32, 4.95, -11.02), 6, h);
-  considerBox(ro, rd, vec3(-4.08, 4.95, -11.78), vec3(-3.52, 5.55, -11.22), 5, h);
-
-  considerBox(ro, rd, vec3(0.10, 0.0, -11.78), vec3(0.32, 3.15, -11.54), 7, h);
-  considerBox(ro, rd, vec3(3.48, 0.0, -11.78), vec3(3.70, 3.15, -11.54), 7, h);
-  considerBox(ro, rd, vec3(0.05, 3.05, -11.84), vec3(3.75, 3.26, -11.48), 3, h);
-  {
-    vec3 n;
-    float tH = hitAABB(ro, rd, vec3(0.28, 1.48, -11.74), vec3(3.52, 3.06, -11.56), n);
-    if (tH < h.t) {
-      vec3 p = ro + rd * tH;
-      h.t = tH; h.pos = p; h.nrm = n;
-      if (abs(n.z) > 0.5) {
-        h.mat = 10;
-        float uSign = n.z > 0.5 ? (p.x - 0.28) / 3.24 : (3.52 - p.x) / 3.24;
-        h.uv = vec2(uSign, (p.y - 1.48) / 1.58);
-      } else { h.mat = 3; }
-    }
-  }
-
-  considerBox(ro, rd, vec3(5.45, 0.0, -10.75), vec3(6.95, 0.85, -9.25), 2, h);
-  {
-    vec3 n;
-    float tt = hitCylinderY(ro, rd, vec2(6.2, -10.0), 0.85, 2.3, 0.22, n);
-    if (tt < h.t) { h.t = tt; h.pos = ro + rd * tt; h.nrm = n; h.mat = 7; }
-    vec2 sp1 = hitSphere(ro, rd, vec3(6.2, 3.15, -10.0), 1.25);
-    if (sp1.x > 0.0005 && sp1.x < h.t) {
-      h.t = sp1.x; h.pos = ro + rd * sp1.x; h.nrm = normalize(h.pos - vec3(6.2, 3.15, -10.0)); h.mat = 8;
-    }
-    vec2 sp2 = hitSphere(ro, rd, vec3(6.2, 4.35, -10.0), 0.85);
-    if (sp2.x > 0.0005 && sp2.x < h.t) {
-      h.t = sp2.x; h.pos = ro + rd * sp2.x; h.nrm = normalize(h.pos - vec3(6.2, 4.35, -10.0)); h.mat = 8;
-    }
-  }
-
-  // 7. SOUTH COURTYARD asymmetric wooden bench + brass lantern post
-  considerBox(ro, rd, vec3(3.8, 0.48, 7.6), vec3(5.6, 0.58, 8.2), 7, h);
-  considerBox(ro, rd, vec3(3.92, 0.0, 7.68), vec3(4.12, 0.48, 8.12), 3, h);
-  considerBox(ro, rd, vec3(5.28, 0.0, 7.68), vec3(5.48, 0.48, 8.12), 3, h);
-  {
-    vec3 n;
-    float tp = hitCylinderY(ro, rd, vec2(5.95, 7.9), 0.0, 2.85, 0.08, n);
-    if (tp < h.t) { h.t = tp; h.pos = ro + rd * tp; h.nrm = n; h.mat = 3; }
-    vec2 lg = hitSphere(ro, rd, vec3(5.95, 3.02, 7.9), 0.22);
-    if (lg.x > 0.0005 && lg.x < h.t) {
-      h.t = lg.x; h.pos = ro + rd * lg.x; h.nrm = normalize(h.pos - vec3(5.95, 3.02, 7.9)); h.mat = 5;
-    }
-  }
-
-  // 8. User-placed persistent chiral F-markers
+  // 8. User-placed persistent chiral F-markers (filtered to current sheet!)
   if (uMarkerCount > 0) {
     for (int i = 0; i < 8; i++) {
       if (i >= uMarkerCount) break;
+      if (abs(uMarkerSheet[i] - raySheet) > 0.5) continue;
       vec3 mp = uMarkerPos[i];
       vec3 mCtr = mp + vec3(0.0, 0.62, 0.0);
       vec2 bs = hitSphere(ro, rd, mCtr, 1.25);
@@ -600,14 +772,15 @@ Hit traceExterior(vec3 ro, vec3 rd) {
 vec3 evalSky(vec3 dir) {
   float y = clamp(dir.y, 0.0, 1.0);
   vec3 sky = mix(uSkyHorizon, uSkyZenith, pow(y, 0.52));
-  float sunAmt = max(dot(dir, uSunDir), 0.0);
+  vec3 sDir = uAnomalyKind > 3.5 ? vec3(0.0, 1.0, 0.0) : uSunDir;
+  float sunAmt = max(dot(dir, sDir), 0.0);
   sky += uSunCol * (pow(sunAmt, 16.0) * 0.28 + smoothstep(0.9975, 0.9994, sunAmt) * 2.2);
   return sky;
 }
 
 // ── Physically inspired shading for exterior flat R^3 hits ──
 
-vec3 shadeExterior(Hit h, vec3 rd) {
+vec3 shadeExterior(Hit h, vec3 rd, float raySheet) {
   vec3 p = h.pos;
   vec3 n = h.nrm;
   vec3 v = -rd;
@@ -620,10 +793,23 @@ vec3 shadeExterior(Hit h, vec3 rd) {
     // Courtyard warm travertine flagstones + inlaid Compass Rose at (0, 0, +8.4)
     vec2 relC = p.xz - vec2(0.0, 8.4);
     float dC = length(relC);
-    if (dC < 1.72) {
+    if (dC < 1.72 && uAnomalyKind < 3.5) {
       vec2 cuv = vec2((relC.x + 1.72) / 3.44, (1.72 - relC.y) / 3.44);
       al = sampleAtlas(2, 1, cuv);
+      if (raySheet > 0.5) al *= vec3(0.84, 0.96, 1.04);
       gloss = 0.32;
+    } else if (uAnomalyKind > 3.5) {
+      // Cosmic-string mode: strictly rotation-invariant concentric travertine rings around the column
+      // so the glued wedge cut is 100% invisible at EVERY deficit angle!
+      float rad = length(p.xz);
+      float rf = fract(rad * 0.75);
+      float rGrout = smoothstep(0.0, 0.032, rf) * smoothstep(1.0, 0.968, rf);
+      float rTone = 0.90 + 0.14 * sin(floor(rad * 0.75) * 2.7);
+      al = vec3(0.57, 0.51, 0.42) * rTone * mix(0.52, 1.0, rGrout);
+      float brassRing = exp(-pow((rad - 1.65) / 0.048, 2.0)) + exp(-pow((rad - 6.0) / 0.055, 2.0));
+      al = mix(al, vec3(0.74, 0.54, 0.22), clamp(brassRing * 0.85, 0.0, 1.0));
+      metal = max(metal, clamp(brassRing * 0.78, 0.0, 1.0));
+      gloss = max(0.22, clamp(brassRing * 0.68, 0.0, 1.0));
     } else {
       vec2 tile = p.xz * 0.72;
       vec2 id = floor(tile);
@@ -632,17 +818,21 @@ vec3 shadeExterior(Hit h, vec3 rd) {
                   * smoothstep(0.0, 0.032, f.y) * smoothstep(1.0, 0.968, f.y);
       float tone = 0.88 + 0.22 * h21(id);
       float grain = 0.92 + 0.16 * n2(p.xz * 3.8);
-      // Subtle inlaid dark border runner guiding from South courtyard into the pavilion
       float runner = (abs(p.x) < 1.62 && abs(p.z) < 14.5) ? 1.0 : 0.0;
       float edgeBand = smoothstep(1.38, 1.44, abs(p.x)) * (1.0 - smoothstep(1.56, 1.62, abs(p.x))) * runner;
       vec3 baseStone = mix(vec3(0.54, 0.48, 0.39), vec3(0.62, 0.55, 0.45), runner * 0.55);
       al = mix(baseStone * tone * grain, vec3(0.28, 0.23, 0.18), edgeBand * 0.72);
       al *= mix(0.50, 1.0, grout);
-      // In naked-sphere mode, anchor each floating mouth above the paving with an inlaid bronze ring + soft shadow
-      if (uPavilionWalls < 0.5) {
+      // Anchor floating spheres (wormhole naked / RP^3 / Bag) or central column with an inlaid bronze ring
+      if (uAnomalyKind > 2.5) {
+        float dP = length(p.xz);
+        float pRing = exp(-pow((dP - 1.65) / 0.048, 2.0));
+        al = mix(al, vec3(0.72, 0.52, 0.22), pRing * 0.85);
+        metal = max(metal, pRing * 0.78);
+        gloss = max(gloss, pRing * 0.65);
+      } else if (uPavilionWalls < 0.5 || uAnomalyKind > 0.5) {
         float dMA = length(p.xz - uMouthA.xz);
-        float dMB = length(p.xz - uMouthB.xz);
-        float dM = min(dMA, dMB);
+        float dM = uAnomalyKind < 0.5 ? min(dMA, length(p.xz - uMouthB.xz)) : dMA;
         float ring = exp(-pow((dM - uROut) / 0.045, 2.0));
         float softSh = 1.0 - 0.24 * exp(-pow(dM / (uROut * 0.92), 2.2));
         al *= softSh;
@@ -654,14 +844,14 @@ vec3 shadeExterior(Hit h, vec3 rd) {
     }
   } else if (h.mat == 2) {
     // Dressed ashlar limestone masonry
-    float hc = abs(n.x) > 0.5 ? p.z : p.x;
+    float hc = uAnomalyKind > 3.5 ? (atan(p.x, p.z) * COURT_HALF) : (abs(n.x) > 0.5 ? p.z : p.x);
     float row = floor(p.y * 2.1);
     float col = floor(hc * 1.05 + mod(row, 2.0) * 0.5);
     vec2 mf = fract(vec2(hc * 1.05 + mod(row, 2.0) * 0.5, p.y * 2.1));
     float mortar = smoothstep(0.0, 0.038, mf.x) * smoothstep(1.0, 0.962, mf.x)
                  * smoothstep(0.0, 0.058, mf.y) * smoothstep(1.0, 0.942, mf.y);
-    float tone = 0.86 + 0.24 * h21(vec2(col, row));
-    float tex = 0.88 + 0.24 * n2(vec2(hc, p.y) * 4.5);
+    float tone = uAnomalyKind > 3.5 ? (0.92 + 0.12 * sin(row * 1.9)) : (0.86 + 0.24 * h21(vec2(col, row)));
+    float tex = uAnomalyKind > 3.5 ? 1.0 : (0.88 + 0.24 * n2(vec2(hc, p.y) * 4.5));
     al = vec3(0.65, 0.58, 0.47) * tone * tex * mix(0.56, 1.0, mortar);
     gloss = 0.16;
   } else if (h.mat == 3) {
@@ -670,7 +860,7 @@ vec3 shadeExterior(Hit h, vec3 rd) {
     metal = 0.85;
     gloss = 0.62;
   } else if (h.mat == 4) {
-    // Warm Tuscan terracotta brickwork (West Clock Tower)
+    // Warm Tuscan terracotta brickwork (West Clock Tower / Sheet 2 Pyramid)
     float hc = abs(n.x) > 0.5 ? p.z : p.x;
     float row = floor(p.y * 3.8);
     float col = floor(hc * 1.9 + mod(row, 2.0) * 0.5);
@@ -686,7 +876,7 @@ vec3 shadeExterior(Hit h, vec3 rd) {
     metal = 0.96;
     gloss = 0.84;
   } else if (h.mat == 6) {
-    // Kiln-fired glazed cobalt ceramic obelisk (clearcoat gloss!)
+    // Kiln-fired glazed cobalt ceramic obelisk / reflecting pool
     float glazeVar = 0.90 + 0.22 * n2(vec2(p.x + p.z, p.y) * 2.8);
     al = vec3(0.08, 0.24, 0.58) * glazeVar;
     gloss = 0.92;
@@ -716,35 +906,67 @@ vec3 shadeExterior(Hit h, vec3 rd) {
     al = sampleAtlas(1, 1, h.uv); gloss = 0.55;
   } else if (h.mat == 17) {
     al = sampleAtlas(3, 1, h.uv); gloss = 0.48; emissive = 0.12;
+  } else if (h.mat == 18) {
+    // Sheet 2 glazed celadon-jade architectural tile
+    float glaze = 0.88 + 0.24 * n2(vec2(p.x + p.z, p.y) * 3.1);
+    al = vec3(0.10, 0.46, 0.36) * glaze;
+    gloss = 0.82;
+  } else if (h.mat == 19) {
+    // Sheet 2 brushed silver / pewter metal
+    al = vec3(0.76, 0.81, 0.86);
+    metal = 0.94;
+    gloss = 0.84;
+  } else if (h.mat == 20) {
+    // Sheet 2 carved dark obsidian / slate monolith
+    float grain = 0.86 + 0.22 * n2(vec2(p.x + p.z, p.y) * 4.2);
+    al = vec3(0.11, 0.13, 0.18) * grain;
+    gloss = 0.65;
+  } else if (h.mat == 21) {
+    // Central fluted cream Carrara marble column (vertical classical flutes!)
+    float ang = atan(p.x, p.z);
+    float flute = 0.88 + 0.12 * cos(ang * 16.0);
+    float band = 1.0 - 0.12 * smoothstep(0.95, 1.0, fract(p.y * 0.95));
+    float vein = 0.92 + 0.14 * n2(vec2(ang * 2.4, p.y * 1.8));
+    al = vec3(0.78, 0.74, 0.66) * flute * band * vein;
+    gloss = 0.46;
   }
 
-  // Analytic shadow ray toward the sun (lightweight 8-primitive check, skipped at Draft quality)
+  // Analytic shadow ray toward the sun (strictly Y-rotation-invariant zenith sun in cosmic-string mode!)
+  bool isCosmic = uAnomalyKind > 3.5;
+  vec3 sunDir = isCosmic ? vec3(0.0, 1.0, 0.0) : uSunDir;
   float sunVis = 1.0;
-  float ndl = max(dot(n, uSunDir), 0.0);
+  float ndl = max(dot(n, sunDir), 0.0);
   if (ndl > 0.001 && uQuality >= 0.5) {
-    sunVis = traceSunShadow(p + n * 0.015, uSunDir);
+    sunVis = traceSunShadow(p + n * 0.015, sunDir, raySheet);
   }
 
   // Warm ambient hemisphere + sky reflection
   vec3 rv = reflect(-v, n);
   vec3 envR = evalSky(rv);
   float cv = max(dot(n, v), 0.0);
-  vec3 H = normalize(uSunDir + v);
+  vec3 H = normalize(sunDir + v);
   float specPow = mix(14.0, 180.0, gloss * gloss);
   float spe = pow(max(dot(n, H), 0.0), specPow) * ndl * sunVis;
 
-  // Ground-bounce & sky ambient
+  // Ground-bounce & sky ambient (in cosmic-string zenith-sun mode, add rotation-invariant vertical daylight bounce)
   vec3 amb = mix(uAmbientCol * 0.62, uAmbientCol * 1.18, n.y * 0.5 + 0.5);
+  if (isCosmic) {
+    float sideMask = 1.0 - abs(n.y);
+    // Rotation-invariant daylight bounce + gentle radial relief around Y so columns/walls stay sculptural with ZERO seam
+    amb += mix(uSkyHorizon, uSunCol, 0.45) * sideMask * (0.42 + 0.24 * cv);
+  }
   // Subtle contact darkening near floor corners
   float floorAO = (h.mat != 1) ? smoothstep(0.0, 0.55, p.y) : 1.0;
   amb *= mix(0.68, 1.0, floorAO);
 
-  // Subtle warm spill light from the pavilion portals onto nearby alcove surfaces
+  // Subtle warm spill light from the pavilion portals onto nearby alcove surfaces (Stone Room mode only)
   vec3 spill = vec3(0.0);
-  float dA = length(p - (uMouthA + vec3(0.0, 0.2, 1.6)));
-  float dB = length(p - (uMouthB + vec3(0.0, 0.2, -1.6)));
-  float spAtt = (1.0 / (1.0 + dA * dA * 0.22) + 1.0 / (1.0 + dB * dB * 0.22)) * uSconceGain * 0.35;
-  spill = vec3(1.0, 0.68, 0.36) * spAtt;
+  if (uAnomalyKind < 0.5 && uPavilionWalls > 0.5) {
+    float dA = length(p - (uMouthA + vec3(0.0, 0.2, 1.6)));
+    float dB = length(p - (uMouthB + vec3(0.0, 0.2, -1.6)));
+    float spAtt = (1.0 / (1.0 + dA * dA * 0.22) + 1.0 / (1.0 + dB * dB * 0.22)) * uSconceGain * 0.35;
+    spill = vec3(1.0, 0.68, 0.36) * spAtt;
+  }
 
   vec3 difLight = uSunCol * ndl * sunVis + amb + spill;
   vec3 die = al * difLight + uSunCol * spe * (0.14 + 0.65 * gloss) + envR * gloss * 0.35 * pow(1.0 - cv, 4.0);
@@ -868,6 +1090,268 @@ vec3 shadeThroatWall(float ell, vec3 u, float vEll, vec3 vPerp, int hitType) {
   return mix(die, met, metal) + vec3(0.95, 0.66, 0.24) * waistBand * 0.14 * uSconceGain;
 }
 
+// ── Physically grounded shading for the cavernous Bigger-Inside Bag-of-Gold Rotunda ──
+// hitKind: 1 = inlaid marble floor & golden origin medallion, 2 = coffered dome & oculus skylight,
+//          3 = fluted marble colonnade pillars (12 around belly), 4 = bronze neck threshold ring
+
+vec3 shadeBagInterior(float ell, vec3 u, float yHeight, float hFloor, float hCeil, float domLim, int hitKind) {
+  float az = atan(u.x, u.z);
+  vec3 al = vec3(0.70, 0.64, 0.54);
+  float metal = 0.0;
+  float gloss = 0.28;
+  float emissive = 0.0;
+
+  if (hitKind == 1) {
+    // Rotunda marble floor with golden sunburst medallion centered at smooth origin ell = 0!
+    if (ell < 1.38) {
+      float star = 0.5 + 0.5 * cos(az * 12.0);
+      float innerGold = 1.0 - smoothstep(0.32, 0.38, ell);
+      float ring1 = exp(-pow((ell - 0.85) / 0.045, 2.0));
+      float ring2 = exp(-pow((ell - 1.32) / 0.055, 2.0));
+      float rayMask = smoothstep(0.45, 0.85, star) * smoothstep(0.34, 0.48, ell) * (1.0 - smoothstep(1.20, 1.32, ell));
+      al = mix(vec3(0.84, 0.78, 0.68), vec3(0.12, 0.26, 0.52), rayMask * 0.75);
+      float gold = clamp(innerGold + ring1 + ring2, 0.0, 1.0);
+      al = mix(al, vec3(0.92, 0.70, 0.24), gold);
+      metal = gold * 0.92;
+      gloss = mix(0.48, 0.86, gold);
+    } else {
+      // Concentric physical-meter marble slabs + 24 radial bronze inlay rays
+      float rf = fract(ell * 1.15);
+      float rGrout = smoothstep(0.0, 0.04, rf) * smoothstep(1.0, 0.96, rf);
+      float sector = fract((az / 6.2831853 + 0.5) * 24.0);
+      float aGrout = smoothstep(0.0, 0.035, sector) * smoothstep(1.0, 0.965, sector);
+      float checker = mod(floor(ell * 1.15) + floor((az / 6.2831853 + 0.5) * 24.0), 2.0);
+      vec3 lightM = vec3(0.76, 0.70, 0.60);
+      vec3 darkM  = vec3(0.54, 0.49, 0.43);
+      al = mix(lightM, darkM, checker * 0.55) * mix(0.46, 1.0, rGrout * aGrout);
+      // Bronze threshold band right inside the neck lip
+      float rim = smoothstep(domLim - 0.24, domLim - 0.14, ell);
+      al = mix(al, vec3(0.76, 0.56, 0.22), rim * 0.88);
+      metal = max(metal, rim * 0.85);
+      gloss = mix(0.42, 0.80, rim);
+    }
+  } else if (hitKind == 2) {
+    // Vaulted coffered stone dome + radiant sunlit oculus skylight at ell = 0!
+    if (ell < 1.52) {
+      float ring = exp(-pow((ell - 1.44) / 0.075, 2.0));
+      vec3 oculus = mix(vec3(1.12, 1.06, 0.95), uSkyHorizon * 1.25, clamp(ell / 1.44, 0.0, 1.0));
+      al = mix(oculus, vec3(0.88, 0.66, 0.24), ring);
+      metal = ring * 0.92;
+      emissive = (1.0 - ring) * 0.85;
+      gloss = 0.65;
+    } else {
+      float cfR = abs(fract(ell * 1.05 + 0.5) - 0.5);
+      float cfA = abs(fract((az / 6.2831853 + 0.5) * 12.0 + 0.5) - 0.5);
+      float coffer = smoothstep(0.08, 0.17, min(cfR, cfA));
+      float ribGold = 1.0 - smoothstep(0.03, 0.065, cfA);
+      al = mix(vec3(0.42, 0.36, 0.30), vec3(0.68, 0.61, 0.50), coffer);
+      al = mix(al, vec3(0.78, 0.58, 0.24), ribGold * 0.82);
+      metal = ribGold * 0.80;
+      gloss = mix(0.24, 0.72, ribGold);
+    }
+  } else if (hitKind == 3) {
+    // 12 classical fluted marble columns around the giant belly!
+    float localPhi = mod(az, 0.52359878) - 0.26179939;
+    float flute = 0.86 + 0.14 * cos(localPhi * 96.0);
+    if (yHeight < -hFloor + 0.22 || yHeight > hCeil - 0.24) {
+      al = vec3(0.78, 0.58, 0.22);
+      metal = 0.90;
+      gloss = 0.80;
+    } else {
+      float band = 0.94 + 0.06 * sin(yHeight * 4.5);
+      al = vec3(0.84, 0.79, 0.70) * flute * band;
+      gloss = 0.45;
+    }
+  } else {
+    // Sculpted patinated bronze & gold neck surround
+    al = vec3(0.36, 0.28, 0.18);
+    metal = 0.86;
+    gloss = 0.68;
+  }
+
+  // Illumination inside the Bag of Gold: bright overhead oculus skylight at ell = 0 + warm colonnade sconces + daylight from the neck
+  float oculusLight = 1.35 / (1.0 + ell * ell * 0.10);
+  float neckDay = exp(-max(0.0, domLim - ell) * 0.55) * 0.72;
+  float bellyWarm = exp(-pow((ell - uBagParams.z) / 1.8, 2.0)) * 0.55 * uSconceGain;
+
+  vec3 lightCol = vec3(1.06, 0.98, 0.88) * oculusLight
+                + mix(uSkyHorizon, uSunCol, 0.45) * neckDay
+                + vec3(1.0, 0.68, 0.34) * bellyWarm
+                + uAmbientCol * 0.58;
+
+  if (hitKind == 3) {
+    // Subtle cylindrical shading around each column (bright side toward center oculus!)
+    float faceCenter = clamp(0.65 - 0.35 * sign(ell - uBagParams.z), 0.35, 1.0);
+    lightCol *= faceCenter;
+  }
+
+  vec3 die = al * lightCol;
+  vec3 met = al * (lightCol * 0.45 + vec3(0.95, 0.84, 0.64) * (0.38 + 0.42 * oculusLight));
+  return mix(die, met, metal) + al * emissive;
+}
+
+// ── Exact 2D planar conserved-angular-momentum geodesic integrator inside the Bag of Gold ──
+// Returns 1 if it hit interior rotunda architecture (wallCol written), 2 if exited back to flat R^3.
+
+int integrateBag(
+  float ell0, vec3 u0, float vEll0, vec3 vPerp0,
+  out vec3 wallCol, out vec3 outRo, out vec3 outRd
+) {
+  wallCol = vec3(0.0);
+  outRo = vec3(0.0);
+  outRd = vec3(0.0, 0.0, -1.0);
+
+  float bellyR = uBagParams.x;
+  float rNeck  = uBagParams.y;
+  float ell1   = uBagParams.z;
+  float ell2   = uBagParams2.x;
+  float lTotal = uBagParams2.z;
+
+  float hFloor = min(1.18, rNeck * 0.92);
+  float hCeil  = min(2.35, bellyR * 0.78);
+  float domLim = ell2 - 0.10;
+
+  float r0 = max(0.002, evalBagProfile(ell0).x);
+  float vpMag = length(vPerp0);
+  float b = r0 * vpMag;
+  float b2 = b * b;
+  vec3 e1 = u0;
+  vec3 e2 = vpMag > 1e-6 ? (vPerp0 / vpMag) : vec3(0.0);
+
+  float ell = ell0;
+  float vEll = vEll0;
+  float phi = 0.0;
+  vec3 uCur = u0;
+  float rCur = r0;
+  float yCur = rCur * uCur.y;
+
+  int maxSteps = uQuality < 0.5 ? 64 : (uQuality < 1.5 ? 92 : 124);
+  float stepFrac = uQuality < 0.5 ? 0.30 : (uQuality < 1.5 ? 0.22 : 0.17);
+
+  for (int i = 0; i < 124; i++) {
+    if (i >= maxSteps) break;
+    float nxtEll, nxtVEll, nxtPhi;
+
+    if (ell < 0.38 && vEll < 0.15) {
+      // Smooth pole-free local Cartesian pass near the regular Euclidean origin ell = 0!
+      float h = 0.10;
+      float cp = cos(phi), sp = sin(phi);
+      float x = ell * cp;
+      float y = ell * sp;
+      float vt = b / max(ell, 0.002);
+      float vx = vEll * cp - vt * sp;
+      float vy = vEll * sp + vt * cp;
+      x += vx * h;
+      y += vy * h;
+      nxtEll = max(0.001, length(vec2(x, y)));
+      nxtPhi = atan(y, x);
+      nxtVEll = clamp((x * vx + y * vy) / nxtEll, -1.0, 1.0);
+    } else {
+      vec2 p0 = evalBagProfile(ell);
+      float rNow = max(0.02, p0.x);
+      float h = clamp(rNow * stepFrac, 0.03, 0.34);
+      float invR0 = 1.0 / rNow;
+      float a0 = p0.y * b2 * invR0 * invR0 * invR0;
+      float ellMid = max(0.015, ell + 0.5 * h * vEll + 0.125 * h * h * a0);
+      vec2 pMid = evalBagProfile(ellMid);
+      float invRMid = 1.0 / max(0.02, pMid.x);
+      float invR2Mid = invRMid * invRMid;
+      float aMid = pMid.y * b2 * invR2Mid * invRMid;
+
+      nxtEll = ell + h * (vEll + 0.5 * h * a0);
+      nxtVEll = vEll + h * aMid;
+      nxtPhi = phi + h * b * invR2Mid;
+      if (nxtEll < 0.0) {
+        nxtEll = -nxtEll;
+        nxtVEll = -nxtVEll;
+        nxtPhi += 3.14159265;
+      }
+    }
+
+    vec3 uNxt = cos(nxtPhi) * e1 + sin(nxtPhi) * e2;
+    float rNxt = evalBagProfile(nxtEll).x;
+    float yNxt = rNxt * uNxt.y;
+
+    // Check interior rotunda architecture strictly inside the neck (ell < domLim)
+    if (ell < domLim || nxtEll < domLim) {
+      // Sculpted neck entrance lip if crossing domLim while outside [ -hFloor, +hCeil ]
+      if (ell >= domLim && nxtEll < domLim && (yNxt < -hFloor || yNxt > hCeil)) {
+        wallCol = shadeBagInterior(domLim, uNxt, yNxt, hFloor, hCeil, domLim, 4);
+        return 1;
+      }
+
+      // 1. Floor hit: y crosses -hFloor
+      if (yCur >= -hFloor && yNxt < -hFloor) {
+        float frac = clamp((-hFloor - yCur) / min(-1e-6, yNxt - yCur), 0.0, 1.0);
+        float hEll = mix(ell, nxtEll, frac);
+        if (hEll < domLim) {
+          float hPhi = mix(phi, nxtPhi, frac);
+          vec3 hU = normalize(cos(hPhi) * e1 + sin(hPhi) * e2);
+          wallCol = shadeBagInterior(hEll, hU, -hFloor, hFloor, hCeil, domLim, 1);
+          return 1;
+        }
+      }
+
+      // 2. Coffered dome ceiling & oculus skylight hit: y crosses +hCeil
+      if (yCur <= hCeil && yNxt > hCeil) {
+        float frac = clamp((hCeil - yCur) / max(1e-6, yNxt - yCur), 0.0, 1.0);
+        float hEll = mix(ell, nxtEll, frac);
+        if (hEll < domLim) {
+          float hPhi = mix(phi, nxtPhi, frac);
+          vec3 hU = normalize(cos(hPhi) * e1 + sin(hPhi) * e2);
+          wallCol = shadeBagInterior(hEll, hU, hCeil, hFloor, hCeil, domLim, 2);
+          return 1;
+        }
+      }
+
+      // 3. 12 classical marble colonnade pillars at belly ell = ell1
+      if ((abs(ell - ell1) < 0.72 || abs(nxtEll - ell1) < 0.72) && yNxt > -hFloor && yNxt < hCeil) {
+        float azN = atan(uNxt.x, uNxt.z);
+        float dPhiN = mod(azN, 0.52359878) - 0.26179939;
+        float dArcN = rNxt * length(uNxt.xz) * dPhiN;
+        float fN = length(vec2(nxtEll - ell1, dArcN)) - 0.23;
+        if (fN < 0.0) {
+          float azC = atan(uCur.x, uCur.z);
+          float dPhiC = mod(azC, 0.52359878) - 0.26179939;
+          float dArcC = rCur * length(uCur.xz) * dPhiC;
+          float fC = length(vec2(ell - ell1, dArcC)) - 0.23;
+          float frac = clamp(fC / max(fC - fN, 1e-6), 0.0, 1.0);
+          float hEll = mix(ell, nxtEll, frac);
+          float hPhi = mix(phi, nxtPhi, frac);
+          vec3 hU = normalize(cos(hPhi) * e1 + sin(hPhi) * e2);
+          float hY = mix(yCur, yNxt, frac);
+          wallCol = shadeBagInterior(hEll, hU, hY, hFloor, hCeil, domLim, 3);
+          return 1;
+        }
+      }
+    }
+
+    // 4. Exit back into exterior flat R^3 at ell = lTotal
+    if (nxtEll >= lTotal && nxtVEll > 0.0) {
+      float frac = clamp((lTotal - ell) / max(1e-6, nxtEll - ell), 0.0, 1.0);
+      float exPhi = mix(phi, nxtPhi, frac);
+      float exVEll = mix(vEll, nxtVEll, frac);
+      vec3 exU = normalize(cos(exPhi) * e1 + sin(exPhi) * e2);
+      vec3 exT = -sin(exPhi) * e1 + cos(exPhi) * e2;
+      vec3 exVP = exT * (b / uROut);
+      float invL = inversesqrt(max(1e-12, exVEll * exVEll + dot(exVP, exVP)));
+      outRo = uMouthA + exU * (uROut + 0.004);
+      outRd = normalize((exVEll * invL) * exU + exVP * invL);
+      return 2;
+    }
+
+    ell = nxtEll;
+    vEll = nxtVEll;
+    phi = nxtPhi;
+    uCur = uNxt;
+    rCur = rNxt;
+    yCur = yNxt;
+  }
+
+  wallCol = vec3(0.45, 0.39, 0.32) * (0.45 + 0.35 * uSconceGain);
+  return 1;
+}
+
 // ── Exact 2D planar conserved-angular-momentum geodesic integrator inside the throat ──
 // Because ds^2 = d(ell)^2 + r(ell)^2 dOmega^2 is spherically symmetric, EVERY geodesic
 // stays in the fixed 2D plane spanned by e1 = u0 and e2 = normalize(vPerp0) with EXACT
@@ -922,7 +1406,7 @@ int integrateThroat(
     float nxtPhi = phi + h * b * invR2Mid;
     vec3 uNxt = cos(nxtPhi) * e1 + sin(nxtPhi) * e2;
 
-    if (uPavilionWalls > 0.5) {
+    if (uAnomalyKind < 0.5 && uPavilionWalls > 0.5) {
       float fNxt = max(abs(uNxt.x), abs(uNxt.y)) - ap;
       if (fNxt > 0.0) {
         float fCur = max(abs(uCur.x), abs(uCur.y)) - ap;
@@ -989,9 +1473,11 @@ void main() {
 
   vec3 finalColor = vec3(0.0);
   bool needExteriorShade = false;
+  bool needSecondTrace = false;
   Hit extHit;
   vec3 extRo = uCamPos;
   vec3 extRd = normalize(uCamFwd + uCamRight * screen.x + uCamUp * screen.y);
+  float raySheet = uCamSheet;
 
   bool enterThroat = uInThroat > 0.5;
   float tEll = uCamEll;
@@ -1008,61 +1494,109 @@ void main() {
     tVEll = vEll * invL;
     tVPerp = vPerp * invL;
   } else {
-    // Stage 1: Exterior flat R^3 ray vs Mouth A / Mouth B spheres
-    extHit = traceExterior(extRo, extRd);
-    vec2 sA = hitSphere(extRo, extRd, uMouthA, uROut);
-    vec2 sB = hitSphere(extRo, extRd, uMouthB, uROut);
-    float tA = sA.x > 0.0005 ? sA.x : INF;
-    float tB = sB.x > 0.0005 ? sB.x : INF;
-    float tMouth = min(tA, tB);
+    // Stage 1: Exterior flat R^3 ray
+    extHit = traceExterior(extRo, extRd, raySheet);
 
-    if (tMouth < extHit.t) {
-      bool hitA = tA <= tB;
-      vec3 mp = extRo + extRd * tMouth;
-      if (hitA) {
-        tU = normalize(mp - uMouthA);
-        float rad = dot(extRd, tU);
-        tEll = -uHalfL + 0.001;
-        tVEll = -rad;
-        tVPerp = extRd - rad * tU;
-      } else {
-        vec3 nB = normalize(mp - uMouthB);
-        float rad = dot(extRd, nB);
-        tEll = uHalfL - 0.001;
-        tU = uGluing * nB;
-        tVEll = rad;
-        tVPerp = uGluing * (extRd - rad * nB);
+    if (uAnomalyKind < 2.5) {
+      // Radial anomalies: Wormhole (0), RP^3 Antipodal Sphere (1), Bag of Gold (2)
+      vec2 sA = hitSphere(extRo, extRd, uMouthA, uROut);
+      float tA = sA.x > 0.0005 ? sA.x : INF;
+      float tB = INF;
+      if (uAnomalyKind < 0.5) {
+        vec2 sB = hitSphere(extRo, extRd, uMouthB, uROut);
+        tB = sB.x > 0.0005 ? sB.x : INF;
       }
-      float invL = inversesqrt(max(1e-12, tVEll * tVEll + dot(tVPerp, tVPerp)));
-      tVEll *= invL;
-      tVPerp *= invL;
-      // Conserved angular momentum b = rOut * |vPerp| (exact optical boundary: b < rMin transmits, b > rMin deflects!)
-      entryImpactB = uROut * length(tVPerp);
-      enterThroat = true;
+      float tMouth = min(tA, tB);
+
+      if (tMouth < extHit.t) {
+        bool hitA = tA <= tB;
+        vec3 mp = extRo + extRd * tMouth;
+        if (uAnomalyKind > 1.5) {
+          // Bag of Gold: ell enters at lTotal with r'(lTotal) = +1 (outward!) -> vEll = +dot(rd, u) < 0
+          tU = normalize(mp - uMouthA);
+          float rad = dot(extRd, tU);
+          tEll = uBagParams2.z - 0.001;
+          tVEll = rad;
+          tVPerp = extRd - rad * tU;
+        } else if (hitA) {
+          tU = normalize(mp - uMouthA);
+          float rad = dot(extRd, tU);
+          tEll = -uHalfL + 0.001;
+          tVEll = -rad;
+          tVPerp = extRd - rad * tU;
+        } else {
+          vec3 nB = normalize(mp - uMouthB);
+          float rad = dot(extRd, nB);
+          tEll = uHalfL - 0.001;
+          tU = uGluing * nB;
+          tVEll = rad;
+          tVPerp = uGluing * (extRd - rad * nB);
+        }
+        float invL = inversesqrt(max(1e-12, tVEll * tVEll + dot(tVPerp, tVPerp)));
+        tVEll *= invL;
+        tVPerp *= invL;
+        entryImpactB = uROut * length(tVPerp);
+        enterThroat = true;
+      } else {
+        needExteriorShade = true;
+      }
+    } else if (uAnomalyKind < 3.5) {
+      // 2-Sheet Branched Pillar (3): invisible isometric North half-plane cut (x = 0, z < -uPillarCore)
+      float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
+      if (tCut < extHit.t) {
+        extRo = extRo + extRd * (tCut + 0.002);
+        raySheet = 1.0 - raySheet;
+        needSecondTrace = true;
+      } else {
+        needExteriorShade = true;
+      }
     } else {
-      needExteriorShade = true;
+      // Cosmic String Pillar (4): excised wedge |theta| > PI - 0.5 * uDeficitRad glued by R_y(±uDeficitRad)
+      float thetaLim = 3.14159265 - 0.5 * uDeficitRad;
+      float tPos = rayHitHalfPlane(extRo, extRd,  thetaLim, uPillarCore);
+      float tNeg = rayHitHalfPlane(extRo, extRd, -thetaLim, uPillarCore);
+      float tCut = min(tPos, tNeg);
+      if (tCut < extHit.t) {
+        float rotRad = (tPos <= tNeg ? 1.0 : -1.0) * uDeficitRad;
+        vec3 hp = extRo + extRd * tCut;
+        extRo = rotYTheta(hp, rotRad);
+        extRd = rotYTheta(extRd, rotRad);
+        extRo += extRd * 0.002;
+        needSecondTrace = true;
+      } else {
+        needExteriorShade = true;
+      }
     }
   }
 
-  // Stage 2: Curved throat geodesic transit (only rays entering/inside the chamber!)
+  // Stage 2: Curved radial geodesic transit (Wormhole / RP^3 / Bag of Gold)
   if (enterThroat) {
     vec3 wCol, nextRo, nextRd;
-    int res = integrateThroat(tEll, tU, tVEll, tVPerp, wCol, nextRo, nextRd);
+    int res;
+    if (uAnomalyKind > 1.5 && uAnomalyKind < 2.5) {
+      res = integrateBag(tEll, tU, tVEll, tVPerp, wCol, nextRo, nextRd);
+    } else {
+      res = integrateThroat(tEll, tU, tVEll, tVPerp, wCol, nextRo, nextRd);
+    }
     if (res == 1) {
       finalColor = wCol;
     } else {
-      // Stage 3: Ray emerged cleanly into flat R^3 on the far side!
       extRo = nextRo;
       extRd = nextRd;
-      extHit = traceExterior(extRo, extRd);
-      needExteriorShade = true;
+      needSecondTrace = true;
     }
   }
 
-  // Single shading site for exterior hits (zero duplicate shader IR!)
+  // Single second exterior trace site (keeps WebGL2 / SwiftShader shader IR super compact!)
+  if (needSecondTrace) {
+    extHit = traceExterior(extRo, extRd, raySheet);
+    needExteriorShade = true;
+  }
+
+  // Single shading site for exterior hits
   if (needExteriorShade) {
     if (extHit.t < INF) {
-      finalColor = shadeExterior(extHit, extRd);
+      finalColor = shadeExterior(extHit, extRd, raySheet);
     } else if (extRo.y < 0.001) {
       float rings = 0.86 + 0.14 * sin(length(extRo.xz) * 7.0);
       finalColor = vec3(0.32, 0.28, 0.23) * rings * (0.65 + 0.35 * max(extRd.y, 0.0));
@@ -1115,17 +1649,25 @@ export function createGeodesicUniforms(atlas: THREE.Texture) {
     uThFwdEll: { value: 1 },
     uThFwdPerp: { value: new THREE.Vector3(0, 0, 0) },
 
+    uAnomalyKind: { value: 0.0 },
     uMouthA: { value: new THREE.Vector3(0, 1.56, 2.85) },
     uMouthB: { value: new THREE.Vector3(0, 1.56, -2.85) },
-    uROut: { value: 2.6 },
-    uRMin: { value: 0.55 },
-    uHalfL: { value: 4.1 },
+    uROut: { value: 1.5 },
+    uRMin: { value: 0.9 },
+    uHalfL: { value: 2.75 },
     uPolyABC: { value: new THREE.Vector3(1.5375, 1.025, -0.5125) },
     uGluing: { value: new THREE.Vector3(-1, 1, -1) },
-    uPavilionWalls: { value: 1.0 },
+    uPavilionWalls: { value: 0.0 },
     uAperture: { value: 0.6 },
     uShowCritRing: { value: 0.0 },
     uQuality: { value: 2.0 },
+
+    uBagParams: { value: new THREE.Vector4(3.6, 1.23, 5.6549, 6.489) },
+    uBagParams2: { value: new THREE.Vector4(12.144, 0.54, 12.684, 0.27) },
+
+    uPillarCore: { value: 0.58 },
+    uDeficitRad: { value: Math.PI * 0.5 },
+    uCamSheet: { value: 0.0 },
 
     uSunDir: { value: new THREE.Vector3(0.46, 0.76, 0.46).normalize() },
     uSunCol: { value: new THREE.Vector3(1.35, 1.24, 1.06) },
@@ -1141,5 +1683,6 @@ export function createGeodesicUniforms(atlas: THREE.Texture) {
     uMarkerPos: { value: mkPos },
     uMarkerFwd: { value: mkFwd },
     uMarkerRight: { value: mkRight },
+    uMarkerSheet: { value: new Array(8).fill(0) },
   };
 }
