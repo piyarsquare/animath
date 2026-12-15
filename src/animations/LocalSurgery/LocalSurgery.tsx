@@ -26,9 +26,11 @@ import { traceWorldRayFan, type TracedFanRay } from './math/rayFan';
 import { createSignAtlasTexture } from './textures';
 import {
   GEODESIC_VS,
-  GEODESIC_FS,
   SURGERY_LOOKS,
   createGeodesicUniforms,
+  getGeodesicFragmentShader,
+  shaderModeForAnomaly,
+  type GeodesicShaderMode,
   type SurgeryLookId,
 } from './shaders/geodesicShader';
 import DiagnosticView from './DiagnosticView';
@@ -162,7 +164,7 @@ export default function LocalSurgery() {
     if (q === 0 || q === 1 || q === 2 || q === 3) return q;
     return 'auto';
   });
-  const [autoQuality, setAutoQuality] = useState<0 | 1 | 2 | 3>(() => (phone ? 1 : 2));
+  const [autoQuality, setAutoQuality] = useState<0 | 1 | 2 | 3>(() => (phone ? 0 : 1));
   const resolvedQuality: 0 | 1 | 2 | 3 = qualitySetting === 'auto' ? autoQuality : qualitySetting;
 
   // World engine
@@ -202,6 +204,11 @@ export default function LocalSurgery() {
     worldRef.current = w;
   }
 
+  const dirtyRef = useRef(true);
+  const markDirty = useCallback(() => {
+    dirtyRef.current = true;
+  }, []);
+
   const refreshDiagnostics = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
@@ -209,6 +216,7 @@ export default function LocalSurgery() {
     setDiag(w.diagnostic());
     setRayFan(b.inThroat ? [] : traceWorldRayFan(w, b.pos, b.extFwd, b.extRight, 13, 0.44));
     setDiagVersion((v) => v + 1);
+    dirtyRef.current = true;
   }, []);
 
   const [diag, setDiag] = useState<DiagnosticSnapshot>(() => worldRef.current!.diagnostic());
@@ -230,13 +238,13 @@ export default function LocalSurgery() {
     fwd: false, back: false, left: false, right: false, up: false, down: false,
   });
 
-  useEffect(() => { lookRef.current = lookId; }, [lookId]);
-  useEffect(() => { lensRef.current = lensMm; }, [lensMm]);
-  useEffect(() => { groundedRef.current = grounded; }, [grounded]);
+  useEffect(() => { lookRef.current = lookId; dirtyRef.current = true; }, [lookId]);
+  useEffect(() => { lensRef.current = lensMm; dirtyRef.current = true; }, [lensMm]);
+  useEffect(() => { groundedRef.current = grounded; dirtyRef.current = true; }, [grounded]);
   useEffect(() => { speedRef.current = moveSpeed; }, [moveSpeed]);
-  useEffect(() => { showCritRingRef.current = showCritRing; }, [showCritRing]);
-  useEffect(() => { qualityRef.current = resolvedQuality; }, [resolvedQuality]);
-  useEffect(() => { qualitySettingRef.current = qualitySetting; }, [qualitySetting]);
+  useEffect(() => { showCritRingRef.current = showCritRing; dirtyRef.current = true; }, [showCritRing]);
+  useEffect(() => { qualityRef.current = resolvedQuality; dirtyRef.current = true; }, [resolvedQuality]);
+  useEffect(() => { qualitySettingRef.current = qualitySetting; dirtyRef.current = true; }, [qualitySetting]);
 
   useEffect(() => {
     const w = worldRef.current;
@@ -383,15 +391,24 @@ export default function LocalSurgery() {
 
     const atlas = createSignAtlasTexture();
     const uniforms = createGeodesicUniforms(atlas);
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: GEODESIC_VS,
-      fragmentShader: GEODESIC_FS,
-      uniforms,
-      depthTest: false,
-      depthWrite: false,
-    });
+    const matCache = new Map<GeodesicShaderMode, THREE.ShaderMaterial>();
+    const getMatForMode = (mode: GeodesicShaderMode): THREE.ShaderMaterial => {
+      let cached = matCache.get(mode);
+      if (!cached) {
+        cached = new THREE.ShaderMaterial({
+          vertexShader: GEODESIC_VS,
+          fragmentShader: getGeodesicFragmentShader(mode),
+          uniforms,
+          depthTest: false,
+          depthWrite: false,
+        });
+        matCache.set(mode, cached);
+      }
+      return cached;
+    };
+    let activeMode: GeodesicShaderMode = shaderModeForAnomaly(worldRef.current!.anomalyKind);
     const quadGeo = new THREE.PlaneGeometry(2, 2);
-    const quad = new THREE.Mesh(quadGeo, mat);
+    const quad = new THREE.Mesh(quadGeo, getMatForMode(activeMode));
     const scene = new THREE.Scene();
     scene.add(quad);
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
@@ -412,9 +429,11 @@ export default function LocalSurgery() {
         renderer.setPixelRatio(targetDpr);
         renderer.setSize(w, h, false);
         uniforms.uResolution.value.set(w * targetDpr, h * targetDpr);
+        dirtyRef.current = true;
       }
     };
     syncSize();
+    dirtyRef.current = true;
 
     const ro = new ResizeObserver(() => syncSize());
     ro.observe(mountEl);
@@ -424,59 +443,56 @@ export default function LocalSurgery() {
     let diagAcc = 0;
     let slowFrames = 0;
     let fastFrames = 0;
-    let elapsed = 0;
+    let wasMoving = false;
+    let renderedAnyFrame = false;
 
     const tick = (now: number) => {
       const rawDt = (now - lastNow) * 0.001;
       lastNow = now;
       const dt = Math.min(0.05, Math.max(0.001, rawDt));
-      elapsed += dt;
-
-      if (qualitySettingRef.current === 'auto' && rawDt > 0.001 && rawDt < 0.5) {
-        const ms = rawDt * 1000;
-        if (ms > 44) {
-          slowFrames++;
-          fastFrames = 0;
-          if (slowFrames >= 24 && qualityRef.current > 0) {
-            const nextQ = (qualityRef.current - 1) as 0 | 1 | 2 | 3;
-            qualityRef.current = nextQ;
-            setAutoQuality(nextQ);
-            slowFrames = 0;
-          }
-        } else if (ms < 18) {
-          fastFrames++;
-          slowFrames = 0;
-          if (fastFrames >= 90 && qualityRef.current < 2) {
-            const nextQ = (qualityRef.current + 1) as 0 | 1 | 2 | 3;
-            qualityRef.current = nextQ;
-            setAutoQuality(nextQ);
-            fastFrames = 0;
-          }
-        } else {
-          slowFrames = Math.max(0, slowFrames - 1);
-          fastFrames = 0;
-        }
-      }
 
       syncSize();
 
       const world = worldRef.current!;
       const k = keysRef.current;
-      world.step({
-        dt,
-        fwd: (k.fwd ? 1 : 0) - (k.back ? 1 : 0),
-        strafe: (k.right ? 1 : 0) - (k.left ? 1 : 0),
-        rise: (k.up ? 1 : 0) - (k.down ? 1 : 0),
-        speed: speedRef.current,
-        grounded: groundedRef.current,
-      });
+      const fwdIn = (k.fwd ? 1 : 0) - (k.back ? 1 : 0);
+      const strafeIn = (k.right ? 1 : 0) - (k.left ? 1 : 0);
+      const riseIn = (k.up ? 1 : 0) - (k.down ? 1 : 0);
+      const moving = fwdIn !== 0 || strafeIn !== 0 || riseIn !== 0;
+      if (moving) {
+        world.step({
+          dt,
+          fwd: fwdIn,
+          strafe: strafeIn,
+          rise: riseIn,
+          speed: speedRef.current,
+          grounded: groundedRef.current,
+        });
+        dirtyRef.current = true;
+      }
+
+      if (!dirtyRef.current) {
+        if (wasMoving) {
+          wasMoving = false;
+          const b = world.cameraBasis();
+          setDiag(world.diagnostic());
+          setRayFan(b.inThroat ? [] : traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 13, 0.44));
+        }
+        rafId = requestAnimationFrame(tick);
+        return;
+      }
+      dirtyRef.current = false;
 
       const basis = world.cameraBasis();
       const state = world.getState();
       const kind = state.anomalyKind;
+      const nextMode = shaderModeForAnomaly(kind);
+      if (nextMode !== activeMode) {
+        activeMode = nextMode;
+        quad.material = getMatForMode(activeMode);
+      }
       const look = SURGERY_LOOKS[lookRef.current];
 
-      uniforms.uTime.value = elapsed;
       uniforms.uTanHalfFov.value = lensMmToTanHalfFov(lensRef.current, cssW / Math.max(1, cssH));
       uniforms.uQuality.value = qualityRef.current;
 
@@ -628,13 +644,44 @@ export default function LocalSurgery() {
         uniforms.uMarkerScale.value[i] = m.scale;
       }
 
+      const drawT0 = performance.now();
       renderer.render(scene, camera);
+      const drawMs = performance.now() - drawT0;
 
-      diagAcc += dt;
-      if (diagAcc >= 0.1) {
-        diagAcc = 0;
-        setDiag(world.diagnostic());
-        setRayFan(basis.inThroat ? [] : traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 13, 0.44));
+      if (renderedAnyFrame && qualitySettingRef.current === 'auto' && moving) {
+        if (drawMs > 42 || rawDt > 0.055) {
+          slowFrames++;
+          fastFrames = 0;
+          if (slowFrames >= 3 && qualityRef.current > 0) {
+            const nextQ = (qualityRef.current - 1) as 0 | 1 | 2 | 3;
+            qualityRef.current = nextQ;
+            setAutoQuality(nextQ);
+            slowFrames = 0;
+          }
+        } else if (drawMs < 14 && rawDt < 0.022) {
+          fastFrames++;
+          slowFrames = 0;
+          if (fastFrames >= 90 && qualityRef.current < 2) {
+            const nextQ = (qualityRef.current + 1) as 0 | 1 | 2 | 3;
+            qualityRef.current = nextQ;
+            setAutoQuality(nextQ);
+            fastFrames = 0;
+          }
+        } else {
+          slowFrames = Math.max(0, slowFrames - 1);
+          fastFrames = 0;
+        }
+      }
+      renderedAnyFrame = true;
+
+      if (moving) {
+        wasMoving = true;
+        diagAcc += dt;
+        if (diagAcc >= 0.12) {
+          diagAcc = 0;
+          setDiag(world.diagnostic());
+          setRayFan(basis.inThroat ? [] : traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 13, 0.44));
+        }
       }
 
       rafId = requestAnimationFrame(tick);
@@ -645,7 +692,8 @@ export default function LocalSurgery() {
       cancelAnimationFrame(rafId);
       ro.disconnect();
       quadGeo.dispose();
-      mat.dispose();
+      for (const m of matCache.values()) m.dispose();
+      matCache.clear();
       atlas.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === mountEl) {
@@ -668,11 +716,15 @@ export default function LocalSurgery() {
     d.x = e.clientX;
     d.y = e.clientY;
     worldRef.current?.look(-dx * 0.0045, -dy * 0.0042);
-  }, []);
+    markDirty();
+  }, [markDirty]);
 
   const onPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current.id === e.pointerId) dragRef.current.active = false;
-  }, []);
+    if (dragRef.current.id === e.pointerId) {
+      dragRef.current.active = false;
+      refreshDiagnostics();
+    }
+  }, [refreshDiagnostics]);
 
   const holdKey = (key: MoveKey) => ({
     onPointerDown: (e: React.PointerEvent) => {

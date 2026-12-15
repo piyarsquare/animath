@@ -157,6 +157,10 @@ void main() {
 export const GEODESIC_FS = /* glsl */ `
 precision highp float;
 
+#if !defined(MODE_ARBORETUM) && !defined(MODE_THROAT) && !defined(MODE_BAG) && !defined(MODE_SCREW) && !defined(MODE_QUARTER_TURN) && !defined(MODE_COURTYARD)
+#define MODE_ALL 1
+#endif
+
 varying vec2 vUv;
 
 uniform vec2 uResolution;
@@ -480,6 +484,8 @@ void considerBox(
 // Helper: render a hovering bronze/silver hoop centered at ctr in plane z = ctr.z
 void considerHoop(vec3 ro, vec3 rd, vec3 ctr, float rIn, float rimW, int matRim, int matBezel, inout Hit h) {
   float rOutR = rIn + rimW;
+  vec2 bs = hitSphere(ro, rd, ctr, rOutR + 0.14);
+  if (bs.y < 0.0 || bs.x >= h.t) return;
   float hz = 0.075;
   if (abs(rd.z) > 1e-6) {
     for (int s = 0; s < 2; s++) {
@@ -526,35 +532,37 @@ void considerHoop(vec3 ro, vec3 rd, vec3 ctr, float rIn, float rimW, int matRim,
 void considerDoorFrame(vec3 ro, vec3 rd, vec3 door, float cx, float sFactor, int matTrim, inout Hit h) {
   float zp = door.x, hw = door.y, ht = door.z;
   float th = 0.18 * sFactor, dp = 0.16 * sFactor;
+  vec2 bs = hitSphere(ro, rd, vec3(cx, ht * 0.52, zp), length(vec2(hw + th + 0.1, ht * 0.56)) + 0.25);
+  if (bs.y < 0.0 || bs.x >= h.t) return;
   considerBox(ro, rd, vec3(cx - hw - th, 0.0, zp - dp), vec3(cx - hw, ht + th, zp + dp), 3, h);
   considerBox(ro, rd, vec3(cx + hw, 0.0, zp - dp), vec3(cx + hw + th, ht + th, zp + dp), 3, h);
   considerBox(ro, rd, vec3(cx - hw - th - 0.05 * sFactor, ht, zp - dp - 0.03 * sFactor), vec3(cx + hw + th + 0.05 * sFactor, ht + th + 0.05 * sFactor, zp + dp + 0.03 * sFactor), matTrim, h);
-  considerBox(ro, rd, vec3(cx - hw, 0.0, zp - dp), vec3(cx + hw, 0.045 * sFactor, zp + dp), matTrim, h);
 }
 
-// Helper: render a sleek waist-high carved limestone + bronze museum specimen plaque facing South & North
+#if defined(MODE_ARBORETUM) || defined(MODE_ALL)
+// Helper: sleek 2-AABB carved limestone + bronze museum specimen plaque facing South & North
 void considerPlaque(vec3 ro, vec3 rd, float cx, float cz, int matPlaque, inout Hit h) {
-  vec2 bs = hitSphere(ro, rd, vec3(cx, 0.78, cz), 1.18);
+  vec2 bs = hitSphere(ro, rd, vec3(cx, 0.76, cz), 1.16);
   if (bs.y < 0.0 || bs.x >= h.t) return;
-  considerBox(ro, rd, vec3(cx - 0.30, 0.0, cz - 0.16), vec3(cx + 0.30, 0.58, cz + 0.16), 2, h);
-  considerBox(ro, rd, vec3(cx - 0.38, 0.58, cz - 0.20), vec3(cx + 0.38, 0.64, cz + 0.20), 3, h);
-  considerBox(ro, rd, vec3(cx - 0.66, 1.40, cz - 0.07), vec3(cx + 0.66, 1.45, cz + 0.07), 5, h);
+  considerBox(ro, rd, vec3(cx - 0.30, 0.0, cz - 0.16), vec3(cx + 0.30, 0.62, cz + 0.16), 2, h);
   vec3 n;
-  float tP = hitAABB(ro, rd, vec3(cx - 0.64, 0.64, cz - 0.055), vec3(cx + 0.64, 1.40, cz + 0.055), n);
+  float tP = hitAABB(ro, rd, vec3(cx - 0.64, 0.62, cz - 0.06), vec3(cx + 0.64, 1.42, cz + 0.06), n);
   if (tP < h.t) {
     vec3 p = ro + rd * tP;
     h.t = tP; h.pos = p; h.nrm = n;
     if (abs(n.z) > 0.5) {
       h.mat = matPlaque;
       float u = n.z > 0.5 ? (p.x - (cx - 0.64)) / 1.28 : ((cx + 0.64) - p.x) / 1.28;
-      h.uv = vec2(u, (p.y - 0.64) / 0.76);
+      h.uv = vec2(u, (p.y - 0.62) / 0.80);
+    } else if (n.y > 0.5) {
+      h.mat = 5;
     } else {
       h.mat = 3;
     }
   }
 }
 
-// Helper: render a manicured double-tier botanical cedar topiary in a carved stone planter
+// Helper: manicured double-tier botanical cedar topiary in a carved stone planter
 void considerTopiary(vec3 ro, vec3 rd, float cx, float cz, inout Hit h) {
   vec2 bs = hitSphere(ro, rd, vec3(cx, 2.55, cz), 3.15);
   if (bs.y < 0.0 || bs.x >= h.t) return;
@@ -571,10 +579,31 @@ void considerTopiary(vec3 ro, vec3 rd, float cx, float cz, inout Hit h) {
     h.t = s2.x; h.pos = ro + rd * s2.x; h.nrm = normalize(h.pos - vec3(cx, 4.30, cz)); h.mat = 8;
   }
 }
+#endif
 
-// Lightweight analytic shadow ray (only major occluders, no UVs/markers/floor -> tiny shader IR!)
+// Lightweight analytic shadow ray (specialized per mode -> minimal shader IR!)
 float traceSunShadow(vec3 ro, vec3 rd, float raySheet) {
   vec3 n;
+#if defined(MODE_ARBORETUM)
+  if (hitAABB(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 9.2, -0.2), n) < 55.0) return 0.24;
+  if (hitAABB(ro, rd, vec3( 21.6, 0.0,  0.4), vec3( 24.4, 6.2,  3.4), n) < 55.0) return 0.28;
+  if (hitAABB(ro, rd, vec3(-2.3, 0.0, -24.7), vec3( 2.3, 3.6, -24.3), n) < 55.0) return 0.30;
+  return 1.0;
+#elif defined(MODE_QUARTER_TURN)
+  return 1.0;
+#elif defined(MODE_SCREW)
+  if (hitCylinderY(ro, rd, vec2(0.0, 0.0), -80.0, 80.0, uPillarCore, n) < 35.0) return 0.22;
+  if (rd.y > 0.02) {
+    float nextSlabY = (floor(ro.y / uScrewH) + 1.0) * uScrewH - 0.24;
+    float ts = (nextSlabY - ro.y) / rd.y;
+    if (ts > 0.02 && ts < 32.0) {
+      vec2 hp = ro.xz + rd.xz * ts;
+      float rr = length(hp);
+      if (rr >= 2.30 && rr <= 12.2) return 0.36;
+    }
+  }
+  return 1.0;
+#else
   if (uAnomalyKind > 11.5) {
     if (hitAABB(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 9.2, -0.2), n) < 55.0) return 0.24;
     if (hitAABB(ro, rd, vec3( 21.6, 0.0,  0.4), vec3( 24.4, 6.2,  3.4), n) < 55.0) return 0.28;
@@ -624,8 +653,10 @@ float traceSunShadow(vec3 ro, vec3 rd, float raySheet) {
     if (hitAABB(ro, rd, vec3(0.4, 0.0, -12.2), vec3(4.0, 4.8, -10.8), n) < 42.0) return 0.16;
   }
   return 1.0;
+#endif
 }
 
+#if defined(MODE_QUARTER_TURN) || defined(MODE_ALL)
 // ── Analytic 4-wall Escher Atrium for Quarter-Turn Wall-Walk Doorway (uAnomalyKind == 11) ──
 
 Hit traceQuarterTurnWorld(vec3 ro, vec3 rd) {
@@ -750,7 +781,9 @@ Hit traceQuarterTurnWorld(vec3 ro, vec3 rd) {
 
   return h;
 }
+#endif
 
+#if defined(MODE_SCREW) || defined(MODE_ALL)
 // ── Analytic multi-story cloister scene for Screw Dislocation (uAnomalyKind == 6) ──
 // Strictly periodic in Y with period uScrewH on every structural ring so the North
 // half-plane vertical shift (y -> y ± uScrewH) is 100% seamless, while exterior towers
@@ -917,7 +950,9 @@ Hit traceScrewWorld(vec3 ro, vec3 rd) {
 
   return h;
 }
+#endif
 
+#if defined(MODE_ARBORETUM) || defined(MODE_ALL)
 // ── Grand 56m x 56m Open-World Portal Arboretum Park (uAnomalyKind == 12) ──
 
 Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
@@ -961,81 +996,93 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
     }
   }
 
-  // 3. Flat portal specimens (compact loops -> tiny shader IR!):
-  //    Hoops I (SW Bronze) & IV (East Silver S_3)
-  for (int hi = 0; hi < 2; hi++) {
-    vec3 hc = hi == 0 ? vec3(-4.8, 1.56, 6.6) : vec3(14.5, 1.56, -0.6);
-    float hr = hi == 0 ? 1.45 : 1.48;
-    considerHoop(ro, rd, hc, hr, 0.09, hi == 0 ? 3 : 20, hi == 0 ? 5 : 19, h);
-  }
-  //    Doorframes II (SE Mirror A/B) & III (West Scale A/B)
-  for (int di = 0; di < 4; di++) {
-    vec3 dd = di == 0 ? vec3(7.6, 1.42, 3.00)
-            : di == 1 ? vec3(2.4, 1.42, 3.00)
-            : di == 2 ? vec3(2.4, 1.65, 3.30)
-                      : vec3(-3.6, 0.825, 1.65);
-    float dcx = di < 2 ? 4.8 : -14.5;
-    float dsf = di < 2 ? 0.94 : (di == 2 ? 1.0 : 0.55);
-    int dmt = (di == 0 || di == 2) ? 5 : 19;
-    considerDoorFrame(ro, rd, dd, dcx, dsf, dmt, h);
-  }
+  // 3. Low interior fixtures (skip completely on high-sky rays above y = 3.7m!)
+  if (ro.y < 3.85 || rd.y < 0.0) {
+    if (rd.y < 0.48) {
+      for (int hi = 0; hi < 2; hi++) {
+        vec3 hc = hi == 0 ? vec3(-4.8, 1.56, 6.6) : vec3(14.5, 1.56, -0.6);
+        float hr = hi == 0 ? 1.45 : 1.48;
+        considerHoop(ro, rd, hc, hr, 0.09, hi == 0 ? 3 : 20, hi == 0 ? 5 : 19, h);
+      }
+      for (int di = 0; di < 4; di++) {
+        vec3 dd = di == 0 ? vec3(7.6, 1.42, 3.00)
+                : di == 1 ? vec3(2.4, 1.42, 3.00)
+                : di == 2 ? vec3(2.4, 1.65, 3.30)
+                          : vec3(-3.6, 0.825, 1.65);
+        float dcx = di < 2 ? 4.8 : -14.5;
+        float dsf = di < 2 ? 0.94 : (di == 2 ? 1.0 : 0.55);
+        int dmt = (di == 0 || di == 2) ? 5 : 19;
+        considerDoorFrame(ro, rd, dd, dcx, dsf, dmt, h);
+      }
+      for (int li = 0; li < 4; li++) {
+        float lx = (li == 0 || li == 2) ? -2.55 : 2.55;
+        float lz = li < 2 ? 1.5 : -18.5;
+        vec2 bsL = hitSphere(ro, rd, vec3(lx, 1.75, lz), 2.05);
+        if (bsL.y < 0.0 || bsL.x >= h.t) continue;
+        vec3 n;
+        float tp = hitCylinderY(ro, rd, vec2(lx, lz), 0.0, 3.10, 0.085, n);
+        if (tp < h.t) { h.t = tp; h.pos = ro + rd * tp; h.nrm = n; h.mat = 3; }
+        vec2 lg = hitSphere(ro, rd, vec3(lx, 3.30, lz), 0.24);
+        if (lg.x > 0.0005 && lg.x < h.t) {
+          h.t = lg.x; h.pos = ro + rd * lg.x; h.nrm = normalize(h.pos - vec3(lx, 3.30, lz)); h.mat = 5;
+        }
+      }
+    }
 
-  // 4. Eight carved bronze-and-limestone Museum Specimen Plaques (Welcome + I..VII, single loop!)
-  for (int pi = 0; pi < 8; pi++) {
-    vec2 pp = pi == 0 ? vec2(-2.70,  11.4)
-            : pi == 1 ? vec2(-2.55,   8.4)
-            : pi == 2 ? vec2( 2.55,   8.4)
-            : pi == 3 ? vec2(-11.8,   3.6)
-            : pi == 4 ? vec2( 11.8,   1.2)
-            : pi == 5 ? vec2(-2.55,  -3.0)
-            : pi == 6 ? vec2( 2.55,  -3.0)
-                      : vec2( 0.00, -14.2);
-    int pmat = pi == 0 ? 32 : (24 + pi);
-    considerPlaque(ro, rd, pp.x, pp.y, pmat, h);
-  }
-
-  // 5. Central Reflection Pool & Brass Lotus Pedestal at (0, 0, -10.2)
-  considerBox(ro, rd, vec3(-2.15, 0.0, -11.65), vec3(2.15, 0.44, -8.75), 2, h);
-  considerBox(ro, rd, vec3(-1.85, 0.44, -11.35), vec3(1.85, 0.48, -9.05), 6, h);
-  {
-    vec3 n;
-    float tPl = hitCylinderY(ro, rd, vec2(0.0, -10.2), 0.44, 0.92, 0.24, n);
-    if (tPl < h.t) { h.t = tPl; h.pos = ro + rd * tPl; h.nrm = n; h.mat = 3; }
-    vec2 spF = hitSphere(ro, rd, vec3(0.0, 1.24, -10.2), 0.34);
-    if (spF.x > 0.0005 && spF.x < h.t) {
-      h.t = spF.x; h.pos = ro + rd * spF.x; h.nrm = normalize(h.pos - vec3(0.0, 1.24, -10.2)); h.mat = 5;
+    // 4. Eight Museum Specimen Plaques & Central Reflection Pool (all y <= 1.58m -> skip entire upper sky half!)
+    if (ro.y <= 1.60 || rd.y < 0.0) {
+      if (ro.y <= 1.45 || rd.y < 0.0) {
+        for (int pi = 0; pi < 8; pi++) {
+          vec2 pp = pi == 0 ? vec2(-2.70,  11.4)
+                  : pi == 1 ? vec2(-2.55,   8.4)
+                  : pi == 2 ? vec2( 2.55,   8.4)
+                  : pi == 3 ? vec2(-11.8,   3.6)
+                  : pi == 4 ? vec2( 11.8,   1.2)
+                  : pi == 5 ? vec2(-2.55,  -3.0)
+                  : pi == 6 ? vec2( 2.55,  -3.0)
+                            : vec2( 0.00, -14.2);
+          int pmat = pi == 0 ? 32 : (24 + pi);
+          considerPlaque(ro, rd, pp.x, pp.y, pmat, h);
+        }
+      }
+      vec2 bsPool = hitSphere(ro, rd, vec3(0.0, 0.72, -10.2), 2.75);
+      if (bsPool.y >= 0.0 && bsPool.x < h.t) {
+        considerBox(ro, rd, vec3(-2.15, 0.0, -11.65), vec3(2.15, 0.44, -8.75), 2, h);
+        considerBox(ro, rd, vec3(-1.85, 0.44, -11.35), vec3(1.85, 0.48, -9.05), 6, h);
+        vec3 n;
+        float tPl = hitCylinderY(ro, rd, vec2(0.0, -10.2), 0.44, 0.92, 0.24, n);
+        if (tPl < h.t) { h.t = tPl; h.pos = ro + rd * tPl; h.nrm = n; h.mat = 3; }
+        vec2 spF = hitSphere(ro, rd, vec3(0.0, 1.24, -10.2), 0.34);
+        if (spF.x > 0.0005 && spF.x < h.t) {
+          h.t = spF.x; h.pos = ro + rd * spF.x; h.nrm = normalize(h.pos - vec3(0.0, 1.24, -10.2)); h.mat = 5;
+        }
+      }
     }
   }
 
-  // 6. Sculpted botanical cedar topiaries & avenue bronze lamps framing the grounds (single loops!)
-  for (int ti = 0; ti < 4; ti++) {
-    vec2 tp = ti == 0 ? vec2(-10.5,  13.5)
-            : ti == 1 ? vec2( 10.5,  13.5)
-            : ti == 2 ? vec2(-16.5, -14.5)
-                      : vec2( 16.5, -14.5);
-    considerTopiary(ro, rd, tp.x, tp.y, h);
-  }
-  for (int li = 0; li < 4; li++) {
-    float lx = (li == 0 || li == 2) ? -2.55 : 2.55;
-    float lz = li < 2 ? 1.5 : -18.5;
-    vec2 bsL = hitSphere(ro, rd, vec3(lx, 1.75, lz), 2.1);
-    if (bsL.y < 0.0 || bsL.x >= h.t) continue;
-    vec3 n;
-    float tp = hitCylinderY(ro, rd, vec2(lx, lz), 0.0, 3.10, 0.085, n);
-    if (tp < h.t) { h.t = tp; h.pos = ro + rd * tp; h.nrm = n; h.mat = 3; }
-    vec2 lg = hitSphere(ro, rd, vec3(lx, 3.30, lz), 0.24);
-    if (lg.x > 0.0005 && lg.x < h.t) {
-      h.t = lg.x; h.pos = ro + rd * lg.x; h.nrm = normalize(h.pos - vec3(lx, 3.30, lz)); h.mat = 5;
+  // 5. Sculpted botanical cedar topiaries (single loop with bounding-sphere reject)
+  if (ro.y < 5.3 || rd.y < 0.0) {
+    for (int ti = 0; ti < 4; ti++) {
+      vec2 tp = ti == 0 ? vec2(-10.5,  13.5)
+              : ti == 1 ? vec2( 10.5,  13.5)
+              : ti == 2 ? vec2(-16.5, -14.5)
+                        : vec2( 16.5, -14.5);
+      considerTopiary(ro, rd, tp.x, tp.y, h);
     }
   }
 
-  // 7. Sheet-dependent grand perimeter architecture (transforms completely across Sheets 1, 2, 3!)
+  // 6. Sheet-dependent grand perimeter architecture (coarse bounding spheres skip unseen sides instantly!)
+  vec2 bsW = hitSphere(ro, rd, vec3(-23.0, 5.6, -2.0), 6.6);
+  vec2 bsE = hitSphere(ro, rd, vec3( 23.0, 4.2,  1.9), 5.6);
+  vec2 bsN = hitSphere(ro, rd, vec3(  0.0, 3.0, -24.5), 4.8);
+  vec2 bsNW = hitSphere(ro, rd, vec3(-12.0, 3.5, -22.0), 4.4);
+  vec2 bsNE = hitSphere(ro, rd, vec3( 12.0, 3.2, -22.0), 4.2);
+
   if (raySheet < 0.5) {
-    // SHEET 1: Tuscan Arboretum — West Clock Tower (-23, -2), East Armillary (+23, +2), North HELLO Pavilion (0, -24.5)
-    considerBox(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 9.6, -0.2), 4, h);
-    considerBox(ro, rd, vec3(-25.1, 9.6, -4.1), vec3(-20.9, 10.0, 0.1), 3, h);
-    considerBox(ro, rd, vec3(-24.1, 10.0, -3.1), vec3(-21.9, 11.4, -0.9), 4, h);
-    {
+    if (bsW.y >= 0.0 && bsW.x < h.t) {
+      considerBox(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 9.6, -0.2), 4, h);
+      considerBox(ro, rd, vec3(-25.1, 9.6, -4.1), vec3(-20.9, 10.0, 0.1), 3, h);
+      considerBox(ro, rd, vec3(-24.1, 10.0, -3.1), vec3(-21.9, 11.4, -0.9), 4, h);
       vec3 n;
       float tCE = hitAABB(ro, rd, vec3(-21.22, 5.4, -3.25), vec3(-21.12, 7.9, -0.75), n);
       if (tCE < h.t) {
@@ -1053,10 +1100,9 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
         if (n.x > 0.5) { h.mat = 15; h.uv = vec2((-1.0 - p.z) / 2.0, (p.y - 1.8) / 1.7); } else { h.mat = 3; }
       }
     }
-    // East Brass Armillary Spire (+23, +2)
-    considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(24.3, 2.7, 3.2), 2, h);
-    considerBox(ro, rd, vec3(21.5, 2.7, 0.4), vec3(24.5, 2.95, 3.4), 3, h);
-    {
+    if (bsE.y >= 0.0 && bsE.x < h.t) {
+      considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(24.3, 2.7, 3.2), 2, h);
+      considerBox(ro, rd, vec3(21.5, 2.7, 0.4), vec3(24.5, 2.95, 3.4), 3, h);
       vec3 n;
       float tc = hitCylinderY(ro, rd, vec2(23.0, 1.9), 2.95, 7.2, 0.34, n);
       if (tc < h.t) { h.t = tc; h.pos = ro + rd * tc; h.nrm = n; h.mat = 5; }
@@ -1070,11 +1116,10 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
         if (n.x < -0.5) { h.mat = 16; h.uv = vec2((p.z - 1.0) / 1.8, (p.y - 0.6) / 1.7); } else { h.mat = 3; }
       }
     }
-    // North Grand HELLO Pavilion Sign (0, -24.5) + NW Cobalt Obelisk (-12, -22) + NE Cedar Grove (+12, -22)
-    considerBox(ro, rd, vec3(-2.25, 0.0, -24.65), vec3(-2.0, 3.7, -24.35), 7, h);
-    considerBox(ro, rd, vec3( 2.0, 0.0, -24.65), vec3( 2.25, 3.7, -24.35), 7, h);
-    considerBox(ro, rd, vec3(-2.35, 3.6, -24.72), vec3( 2.35, 3.85, -24.28), 3, h);
-    {
+    if (bsN.y >= 0.0 && bsN.x < h.t) {
+      considerBox(ro, rd, vec3(-2.25, 0.0, -24.65), vec3(-2.0, 3.7, -24.35), 7, h);
+      considerBox(ro, rd, vec3( 2.0, 0.0, -24.65), vec3( 2.25, 3.7, -24.35), 7, h);
+      considerBox(ro, rd, vec3(-2.35, 3.6, -24.72), vec3( 2.35, 3.85, -24.28), 3, h);
       vec3 n;
       float tH = hitAABB(ro, rd, vec3(-2.02, 1.65, -24.60), vec3(2.02, 3.60, -24.40), n);
       if (tH < h.t) {
@@ -1085,40 +1130,50 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
         } else { h.mat = 3; }
       }
     }
-    considerBox(ro, rd, vec3(-12.9, 0.0, -22.9), vec3(-11.1, 0.9, -21.1), 2, h);
-    considerBox(ro, rd, vec3(-12.55, 0.9, -22.55), vec3(-11.45, 6.2, -21.45), 6, h);
-    considerBox(ro, rd, vec3(-12.3, 6.2, -22.3), vec3(-11.7, 6.9, -21.7), 5, h);
-    considerTopiary(ro, rd, 12.0, -22.0, h);
+    if (bsNW.y >= 0.0 && bsNW.x < h.t) {
+      considerBox(ro, rd, vec3(-12.9, 0.0, -22.9), vec3(-11.1, 0.9, -21.1), 2, h);
+      considerBox(ro, rd, vec3(-12.55, 0.9, -22.55), vec3(-11.45, 6.2, -21.45), 6, h);
+      considerBox(ro, rd, vec3(-12.3, 6.2, -22.3), vec3(-11.7, 6.9, -21.7), 5, h);
+    }
+    if (bsNE.y >= 0.0 && bsNE.x < h.t) {
+      considerTopiary(ro, rd, 12.0, -22.0, h);
+    }
   } else if (raySheet < 1.5) {
-    // SHEET 2: Emerald-Jade Sanctuary Park
-    considerBox(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 4.0, -0.2), 18, h);
-    considerBox(ro, rd, vec3(-25.2, 4.0, -4.2), vec3(-20.8, 4.4, 0.2), 19, h);
-    considerBox(ro, rd, vec3(-24.2, 4.4, -3.2), vec3(-21.8, 7.6, -0.8), 18, h);
-    considerBox(ro, rd, vec3(-24.5, 7.6, -3.5), vec3(-21.5, 8.0, -0.5), 19, h);
-    considerBox(ro, rd, vec3(-23.6, 8.0, -2.6), vec3(-22.4, 10.4, -1.4), 18, h);
-    considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(22.5, 6.4, 2.6), 20, h);
-    considerBox(ro, rd, vec3(23.5, 0.0, 0.6), vec3(24.3, 6.4, 2.6), 20, h);
-    considerBox(ro, rd, vec3(21.4, 6.4, 0.4), vec3(24.6, 7.2, 2.8), 5, h);
-    {
+    if (bsW.y >= 0.0 && bsW.x < h.t) {
+      considerBox(ro, rd, vec3(-24.8, 0.0, -3.8), vec3(-21.2, 4.0, -0.2), 18, h);
+      considerBox(ro, rd, vec3(-25.2, 4.0, -4.2), vec3(-20.8, 4.4, 0.2), 19, h);
+      considerBox(ro, rd, vec3(-24.2, 4.4, -3.2), vec3(-21.8, 7.6, -0.8), 18, h);
+      considerBox(ro, rd, vec3(-24.5, 7.6, -3.5), vec3(-21.5, 8.0, -0.5), 19, h);
+      considerBox(ro, rd, vec3(-23.6, 8.0, -2.6), vec3(-22.4, 10.4, -1.4), 18, h);
+    }
+    if (bsE.y >= 0.0 && bsE.x < h.t) {
+      considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(22.5, 6.4, 2.6), 20, h);
+      considerBox(ro, rd, vec3(23.5, 0.0, 0.6), vec3(24.3, 6.4, 2.6), 20, h);
+      considerBox(ro, rd, vec3(21.4, 6.4, 0.4), vec3(24.6, 7.2, 2.8), 5, h);
       vec2 spG = hitSphere(ro, rd, vec3(23.0, 4.2, 1.6), 0.72);
       if (spG.x > 0.0005 && spG.x < h.t) {
         h.t = spG.x; h.pos = ro + rd * spG.x; h.nrm = normalize(h.pos - vec3(23.0, 4.2, 1.6)); h.mat = 5;
       }
+    }
+    if (bsN.y >= 0.0 && bsN.x < h.t) {
       vec3 n;
       float c1 = hitCylinderY(ro, rd, vec2(-2.2, -24.5), 0.0, 5.2, 0.45, n);
       if (c1 < h.t) { h.t = c1; h.pos = ro + rd * c1; h.nrm = n; h.mat = 18; }
       float c2 = hitCylinderY(ro, rd, vec2( 2.2, -24.5), 0.0, 5.2, 0.45, n);
       if (c2 < h.t) { h.t = c2; h.pos = ro + rd * c2; h.nrm = n; h.mat = 18; }
+      considerBox(ro, rd, vec3(-2.9, 5.2, -25.1), vec3(2.9, 6.0, -23.9), 5, h);
     }
-    considerBox(ro, rd, vec3(-2.9, 5.2, -25.1), vec3(2.9, 6.0, -23.9), 5, h);
-    considerBox(ro, rd, vec3(-13.6, 0.0, -23.6), vec3(-10.4, 1.7, -20.4), 4, h);
-    considerBox(ro, rd, vec3(-13.0, 1.7, -23.0), vec3(-11.0, 3.4, -21.0), 4, h);
-    considerBox(ro, rd, vec3(-12.5, 3.4, -22.5), vec3(-11.5, 5.2, -21.5), 5, h);
-    considerBox(ro, rd, vec3(11.3, 0.0, -22.7), vec3(12.7, 0.85, -21.3), 19, h);
-    considerBox(ro, rd, vec3(11.55, 0.85, -22.45), vec3(12.45, 6.0, -21.55), 20, h);
+    if (bsNW.y >= 0.0 && bsNW.x < h.t) {
+      considerBox(ro, rd, vec3(-13.6, 0.0, -23.6), vec3(-10.4, 1.7, -20.4), 4, h);
+      considerBox(ro, rd, vec3(-13.0, 1.7, -23.0), vec3(-11.0, 3.4, -21.0), 4, h);
+      considerBox(ro, rd, vec3(-12.5, 3.4, -22.5), vec3(-11.5, 5.2, -21.5), 5, h);
+    }
+    if (bsNE.y >= 0.0 && bsNE.x < h.t) {
+      considerBox(ro, rd, vec3(11.3, 0.0, -22.7), vec3(12.7, 0.85, -21.3), 19, h);
+      considerBox(ro, rd, vec3(11.55, 0.85, -22.45), vec3(12.45, 6.0, -21.55), 20, h);
+    }
   } else {
-    // SHEET 3: Celestial Crimson & Sapphire Observatory Park (reach via I -> IV S_3 Hoop!)
-    {
+    if (bsW.y >= 0.0 && bsW.x < h.t) {
       vec3 n;
       float tCyl = hitCylinderY(ro, rd, vec2(-23.0, -2.0), 0.0, 8.2, 1.85, n);
       if (tCyl < h.t) { h.t = tCyl; h.pos = ro + rd * tCyl; h.nrm = n; h.mat = 6; }
@@ -1127,24 +1182,30 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
         h.t = spD.x; h.pos = ro + rd * spD.x; h.nrm = normalize(h.pos - vec3(-23.0, 8.2, -2.0)); h.mat = 5;
       }
     }
-    considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(22.55, 6.2, 2.6), 23, h);
-    considerBox(ro, rd, vec3(23.45, 0.0, 0.6), vec3(24.3, 6.2, 2.6), 23, h);
-    considerBox(ro, rd, vec3(21.4, 6.2, 0.4), vec3(24.6, 7.0, 2.8), 19, h);
-    considerBox(ro, rd, vec3(-2.4, 0.0, -25.0), vec3(-1.45, 5.2, -24.0), 23, h);
-    considerBox(ro, rd, vec3( 1.45, 0.0, -25.0), vec3( 2.4, 5.2, -24.0), 23, h);
-    considerBox(ro, rd, vec3(-2.7, 5.2, -25.15), vec3(2.7, 6.0, -23.85), 23, h);
-    {
+    if (bsE.y >= 0.0 && bsE.x < h.t) {
+      considerBox(ro, rd, vec3(21.7, 0.0, 0.6), vec3(22.55, 6.2, 2.6), 23, h);
+      considerBox(ro, rd, vec3(23.45, 0.0, 0.6), vec3(24.3, 6.2, 2.6), 23, h);
+      considerBox(ro, rd, vec3(21.4, 6.2, 0.4), vec3(24.6, 7.0, 2.8), 19, h);
+    }
+    if (bsN.y >= 0.0 && bsN.x < h.t) {
+      considerBox(ro, rd, vec3(-2.4, 0.0, -25.0), vec3(-1.45, 5.2, -24.0), 23, h);
+      considerBox(ro, rd, vec3( 1.45, 0.0, -25.0), vec3( 2.4, 5.2, -24.0), 23, h);
+      considerBox(ro, rd, vec3(-2.7, 5.2, -25.15), vec3(2.7, 6.0, -23.85), 23, h);
       vec2 spK = hitSphere(ro, rd, vec3(0.0, 3.0, -24.5), 0.78);
       if (spK.x > 0.0005 && spK.x < h.t) {
         h.t = spK.x; h.pos = ro + rd * spK.x; h.nrm = normalize(h.pos - vec3(0.0, 3.0, -24.5)); h.mat = 5;
       }
+    }
+    if (bsNW.y >= 0.0 && bsNW.x < h.t) {
+      considerBox(ro, rd, vec3(-12.9, 0.0, -22.9), vec3(-11.1, 2.8, -21.1), 20, h);
       vec2 spO = hitSphere(ro, rd, vec3(-12.0, 4.4, -22.0), 1.35);
       if (spO.x > 0.0005 && spO.x < h.t) {
         h.t = spO.x; h.pos = ro + rd * spO.x; h.nrm = normalize(h.pos - vec3(-12.0, 4.4, -22.0)); h.mat = 5;
       }
     }
-    considerBox(ro, rd, vec3(-12.9, 0.0, -22.9), vec3(-11.1, 2.8, -21.1), 20, h);
-    considerBox(ro, rd, vec3(11.4, 0.0, -22.6), vec3(12.6, 6.2, -21.4), 19, h);
+    if (bsNE.y >= 0.0 && bsNE.x < h.t) {
+      considerBox(ro, rd, vec3(11.4, 0.0, -22.6), vec3(12.6, 6.2, -21.4), 19, h);
+    }
   }
 
   // 8. User-placed persistent chiral F-markers (filtered to current sheet & scaled by walker scale!)
@@ -1184,8 +1245,17 @@ Hit traceArboretumPark(vec3 ro, vec3 rd, float raySheet) {
 
   return h;
 }
+#endif
 
 Hit traceExterior(vec3 ro, vec3 rd, float raySheet) {
+#if defined(MODE_ARBORETUM)
+  return traceArboretumPark(ro, rd, raySheet);
+#elif defined(MODE_SCREW)
+  return traceScrewWorld(ro, rd);
+#elif defined(MODE_QUARTER_TURN)
+  return traceQuarterTurnWorld(ro, rd);
+#else
+#if defined(MODE_ALL)
   if (uAnomalyKind > 11.5) {
     return traceArboretumPark(ro, rd, raySheet);
   }
@@ -1195,6 +1265,7 @@ Hit traceExterior(vec3 ro, vec3 rd, float raySheet) {
   if (uAnomalyKind > 10.5 && uAnomalyKind < 11.5) {
     return traceQuarterTurnWorld(ro, rd);
   }
+#endif
 
   Hit h;
   h.t = INF;
@@ -1569,6 +1640,7 @@ Hit traceExterior(vec3 ro, vec3 rd, float raySheet) {
   }
 
   return h;
+#endif
 }
 
 // ── Sky & environment reflection helper ──
@@ -1897,6 +1969,7 @@ vec3 shadeExterior(Hit h, vec3 rd, float raySheet) {
   return col;
 }
 
+#if defined(MODE_THROAT) || defined(MODE_ARBORETUM) || defined(MODE_ALL)
 // ── Physically grounded shading for the curved throat chamber interior ──
 // hitType: 1 = floor (u.y = -ap), 2 = ceiling (u.y = +ap), 3 = side walls (|u.x| = ap)
 
@@ -2005,7 +2078,9 @@ vec3 shadeThroatWall(float ell, vec3 u, float vEll, vec3 vPerp, int hitType) {
   vec3 met = al * totalLight * 0.32 + Fmet * (envRefl * (0.8 + gloss) + vec3(1.0, 0.84, 0.55) * spec * 1.4);
   return mix(die, met, metal) + vec3(0.95, 0.66, 0.24) * waistBand * 0.14 * uSconceGain;
 }
+#endif
 
+#if defined(MODE_BAG) || defined(MODE_ARBORETUM) || defined(MODE_ALL)
 // ── Physically grounded shading for the cavernous Bigger-Inside Bag-of-Gold Rotunda ──
 // hitKind: 1 = inlaid marble floor & golden origin medallion, 2 = coffered dome & oculus skylight,
 //          3 = fluted marble colonnade pillars (12 around belly), 4 = bronze neck threshold ring
@@ -2268,7 +2343,9 @@ int integrateBag(
   wallCol = vec3(0.45, 0.39, 0.32) * (0.45 + 0.35 * uSconceGain);
   return 1;
 }
+#endif
 
+#if defined(MODE_THROAT) || defined(MODE_ARBORETUM) || defined(MODE_ALL)
 // ── Exact 2D planar conserved-angular-momentum geodesic integrator inside the throat ──
 // Because ds^2 = d(ell)^2 + r(ell)^2 dOmega^2 is spherically symmetric, EVERY geodesic
 // stays in the fixed 2D plane spanned by e1 = u0 and e2 = normalize(vPerp0) with EXACT
@@ -2376,6 +2453,7 @@ int integrateThroat(
   wallCol = vec3(0.08, 0.06, 0.05) * uSconceGain;
   return 1;
 }
+#endif
 
 // Filmic tone-mapping + sRGB gamma
 vec3 toneMap(vec3 c) {
@@ -2391,8 +2469,12 @@ void main() {
 
   vec3 finalColor = vec3(0.0);
   bool needExteriorShade = false;
-  bool needSecondTrace = false;
   Hit extHit;
+  extHit.t = INF;
+  extHit.pos = vec3(0.0);
+  extHit.nrm = vec3(0.0, 1.0, 0.0);
+  extHit.mat = 0;
+  extHit.uv = vec2(0.0);
   vec3 extRo = uCamPos;
   vec3 extRd = normalize(uCamFwd + uCamRight * screen.x + uCamUp * screen.y);
   float raySheet = uCamSheet;
@@ -2403,6 +2485,7 @@ void main() {
   vec3 thCtrA = uMouthA;
   vec3 thCtrB = (uAnomalyKind > 0.5 && uAnomalyKind < 1.5) ? uMouthA : uMouthB;
   vec3 thGlue = uGluing;
+#if defined(MODE_ARBORETUM) || defined(MODE_ALL)
   if (uAnomalyKind > 11.5 && uInThroat > 0.5) {
     if (uThroatMode < 0.5) {
       thCtrA = uMouthA; thCtrB = uMouthA; thGlue = vec3(-1.0);
@@ -2412,6 +2495,7 @@ void main() {
       thGlue = vec3(-1.0, 1.0, -1.0);
     }
   }
+#endif
   float tEll = uCamEll;
   vec3 tU = uCamU;
   float tVEll = 0.0;
@@ -2425,185 +2509,202 @@ void main() {
     float invL = inversesqrt(max(1e-12, vEll * vEll + dot(vPerp, vPerp)));
     tVEll = vEll * invL;
     tVPerp = vPerp * invL;
-  } else {
-    extHit = traceExterior(extRo, extRd, raySheet);
+  }
 
-    if (uAnomalyKind < 2.5) {
-      vec2 sA = hitSphere(extRo, extRd, uMouthA, uROut);
-      float tA = sA.x > 0.0005 ? sA.x : INF;
-      float tB = INF;
-      if (uAnomalyKind < 0.5) {
-        vec2 sB = hitSphere(extRo, extRd, uMouthB, uROut);
-        tB = sB.x > 0.0005 ? sB.x : INF;
-      }
-      float tMouth = min(tA, tB);
+  // Dynamic 2-pass loop -> SINGLE traceExterior call site in the entire shader (halves compile IR!)
+  int maxPass = uResolution.x > 0.0 ? 2 : 1;
+  for (int pass = 0; pass < 2; pass++) {
+    if (pass >= maxPass) break;
+    if (!(pass == 0 && enterThroat)) {
+      extHit = traceExterior(extRo, extRd, raySheet);
+    }
+    if (pass == 1) {
+      needExteriorShade = true;
+      break;
+    }
 
-      if (tMouth < extHit.t) {
-        bool hitA = tA <= tB;
-        vec3 mp = extRo + extRd * tMouth;
-        if (uAnomalyKind > 1.5) {
+    bool needSecondTrace = false;
+    if (!enterThroat) {
+#if defined(MODE_THROAT) || defined(MODE_BAG) || defined(MODE_ALL)
+#if defined(MODE_ALL)
+      if (uAnomalyKind < 2.5) {
+#endif
+        vec2 sA = hitSphere(extRo, extRd, uMouthA, uROut);
+        float tA = sA.x > 0.0005 ? sA.x : INF;
+        float tB = INF;
+#if defined(MODE_THROAT) || defined(MODE_ALL)
+        if (uAnomalyKind < 0.5) {
+          vec2 sB = hitSphere(extRo, extRd, uMouthB, uROut);
+          tB = sB.x > 0.0005 ? sB.x : INF;
+        }
+#endif
+        float tMouth = min(tA, tB);
+        if (tMouth < extHit.t) {
+          bool hitA = tA <= tB;
+          vec3 mp = extRo + extRd * tMouth;
+#if defined(MODE_BAG)
           tU = normalize(mp - uMouthA);
           float rad = dot(extRd, tU);
           tEll = uBagParams2.z - 0.001;
           tVEll = rad;
           tVPerp = extRd - rad * tU;
           useBagIntegrator = true;
-        } else if (hitA) {
-          tU = normalize(mp - uMouthA);
-          float rad = dot(extRd, tU);
-          tEll = -uHalfL + 0.001;
-          tVEll = -rad;
-          tVPerp = extRd - rad * tU;
+#else
+          if (uAnomalyKind > 1.5) {
+            tU = normalize(mp - uMouthA);
+            float rad = dot(extRd, tU);
+            tEll = uBagParams2.z - 0.001;
+            tVEll = rad;
+            tVPerp = extRd - rad * tU;
+            useBagIntegrator = true;
+          } else if (hitA) {
+            tU = normalize(mp - uMouthA);
+            float rad = dot(extRd, tU);
+            tEll = -uHalfL + 0.001;
+            tVEll = -rad;
+            tVPerp = extRd - rad * tU;
+          } else {
+            vec3 nB = normalize(mp - uMouthB);
+            float rad = dot(extRd, nB);
+            tEll = uHalfL - 0.001;
+            tU = uGluing * nB;
+            tVEll = rad;
+            tVPerp = uGluing * (extRd - rad * nB);
+          }
+#endif
+          float invL = inversesqrt(max(1e-12, tVEll * tVEll + dot(tVPerp, tVPerp)));
+          tVEll *= invL;
+          tVPerp *= invL;
+          entryImpactB = uROut * length(tVPerp);
+          enterThroat = true;
         } else {
-          vec3 nB = normalize(mp - uMouthB);
-          float rad = dot(extRd, nB);
-          tEll = uHalfL - 0.001;
-          tU = uGluing * nB;
-          tVEll = rad;
-          tVPerp = uGluing * (extRd - rad * nB);
+          needExteriorShade = true;
+          break;
         }
-        float invL = inversesqrt(max(1e-12, tVEll * tVEll + dot(tVPerp, tVPerp)));
-        tVEll *= invL;
-        tVPerp *= invL;
-        entryImpactB = uROut * length(tVPerp);
-        enterThroat = true;
+#if defined(MODE_ALL)
+      } else
+#endif
+#endif
+
+#if defined(MODE_COURTYARD) || defined(MODE_ALL)
+      if (uAnomalyKind < 3.5) {
+        float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
+        if (tCut < extHit.t) {
+          extRo = extRo + extRd * (tCut + 0.002);
+          raySheet = 1.0 - raySheet;
+          needSecondTrace = true;
+        } else { needExteriorShade = true; break; }
+      } else if (uAnomalyKind < 4.5) {
+        float thetaLim = 3.14159265 - 0.5 * uDeficitRad;
+        float tPos = rayHitHalfPlane(extRo, extRd,  thetaLim, uPillarCore);
+        float tNeg = rayHitHalfPlane(extRo, extRd, -thetaLim, uPillarCore);
+        float tCut = min(tPos, tNeg);
+        if (tCut < extHit.t) {
+          float rotRad = (tPos <= tNeg ? 1.0 : -1.0) * uDeficitRad;
+          vec3 hp = extRo + extRd * tCut;
+          extRo = rotYTheta(hp, rotRad);
+          extRd = rotYTheta(extRd, rotRad);
+          extRo += extRd * 0.002;
+          needSecondTrace = true;
+        } else { needExteriorShade = true; break; }
+      } else if (uAnomalyKind < 5.5) {
+        float tDisk = rayHitRingDiskAt(extRo, extRd, vec3(0.0, uRingParams.z, 0.0), uRingParams.x);
+        if (tDisk < extHit.t) {
+          extRo = extRo + extRd * (tDisk + 0.002);
+          raySheet = 1.0 - raySheet;
+          needSecondTrace = true;
+        } else { needExteriorShade = true; break; }
+      } else if (uAnomalyKind < 8.5) {
+        float tA = rayHitRectPortalAtX(extRo, extRd, uDoorA, 0.0);
+        float tB = rayHitRectPortalAtX(extRo, extRd, uDoorB, 0.0);
+        float tDoor = min(tA, tB);
+        if (tDoor < extHit.t) {
+          bool hitA = tA <= tB;
+          vec3 hp = extRo + extRd * tDoor;
+          float mult = hitA ? (1.0 / uDoorScale) : uDoorScale;
+          float outZ = hitA ? uDoorB.x : uDoorA.x;
+          float epsZ = extRd.z >= 0.0 ? 0.004 : -0.004;
+          extRo = vec3(uDoorMirror * hp.x * mult, hp.y * mult, outZ + epsZ);
+          extRd = normalize(vec3(uDoorMirror * extRd.x, extRd.y, extRd.z));
+          needSecondTrace = true;
+        } else { needExteriorShade = true; break; }
+      } else if (uAnomalyKind < 9.5) {
+        float tA = rayHitRingDiskAt(extRo, extRd, vec3(-2.15, uRingParams.z, 0.0), uRingParams.x);
+        float tB = rayHitRingDiskAt(extRo, extRd, vec3( 2.15, uRingParams.z, 0.0), uRingParams.x);
+        float tD = min(tA, tB);
+        if (tD < extHit.t) {
+          bool hitA = tA <= tB;
+          float nextSheet = hitA
+            ? (raySheet < 0.5 ? 1.0 : (raySheet < 1.5 ? 0.0 : 2.0))
+            : (raySheet > 1.5 ? 1.0 : (raySheet > 0.5 ? 2.0 : 0.0));
+          if (abs(nextSheet - raySheet) > 0.5) {
+            extRo = extRo + extRd * (tD + 0.002);
+            raySheet = nextSheet;
+            needSecondTrace = true;
+          } else { needExteriorShade = true; break; }
+        } else { needExteriorShade = true; break; }
       } else {
-        needExteriorShade = true;
+        // Hyperbolic Saddle Pillar (10)
+        float halfE = 0.5 * uDeficitRad;
+        float rot = 3.14159265 - halfE;
+        if (raySheet < 0.5) {
+          float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
+          if (tCut < extHit.t) {
+            float sgn = extRd.x < 0.0 ? 1.0 : -1.0;
+            vec3 hp = extRo + extRd * tCut;
+            extRo = rotYTheta(hp, sgn * rot);
+            extRd = rotYTheta(extRd, sgn * rot);
+            extRo += extRd * 0.002;
+            raySheet = 1.0;
+            float tExit = rayHitHalfPlane(extRo, extRd, sgn * halfE, uPillarCore);
+            if (tExit < INF) {
+              float tLim = INF;
+              if (extRd.y < -1e-6 && extRo.y > 0.0005) tLim = min(tLim, -extRo.y / extRd.y);
+              vec3 nTmp;
+              tLim = min(tLim, hitAABB(extRo, extRd, vec3(-1.85, 0.0, 7.85), vec3(1.85, 7.1, 11.15), nTmp));
+              float aC = dot(extRd.xz, extRd.xz);
+              if (aC > 1e-8) {
+                float bC = dot(extRo.xz, extRd.xz);
+                float dC = bC * bC - aC * (dot(extRo.xz, extRo.xz) - COURT_HALF * COURT_HALF);
+                if (dC >= 0.0) tLim = min(tLim, (-bC + sqrt(dC)) / aC);
+              }
+              if (tExit < tLim) {
+                vec3 hp2 = extRo + extRd * tExit;
+                extRo = rotYTheta(hp2, sgn * rot);
+                extRd = rotYTheta(extRd, sgn * rot);
+                extRo += extRd * 0.002;
+                raySheet = 0.0;
+              }
+            }
+            needSecondTrace = true;
+          } else { needExteriorShade = true; break; }
+        } else {
+          float tPos = rayHitHalfPlane(extRo, extRd,  halfE, uPillarCore);
+          float tNeg = rayHitHalfPlane(extRo, extRd, -halfE, uPillarCore);
+          float tCut = min(tPos, tNeg);
+          if (tCut < extHit.t) {
+            float sgn = tPos <= tNeg ? 1.0 : -1.0;
+            vec3 hp = extRo + extRd * tCut;
+            extRo = rotYTheta(hp, sgn * rot);
+            extRd = rotYTheta(extRd, sgn * rot);
+            extRo += extRd * 0.002;
+            raySheet = 0.0;
+            needSecondTrace = true;
+          } else { needExteriorShade = true; break; }
+        }
       }
-    } else if (uAnomalyKind < 3.5) {
-      float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
-      if (tCut < extHit.t) {
-        extRo = extRo + extRd * (tCut + 0.002);
-        raySheet = 1.0 - raySheet;
-        needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 4.5) {
-      float thetaLim = 3.14159265 - 0.5 * uDeficitRad;
-      float tPos = rayHitHalfPlane(extRo, extRd,  thetaLim, uPillarCore);
-      float tNeg = rayHitHalfPlane(extRo, extRd, -thetaLim, uPillarCore);
-      float tCut = min(tPos, tNeg);
-      if (tCut < extHit.t) {
-        float rotRad = (tPos <= tNeg ? 1.0 : -1.0) * uDeficitRad;
-        vec3 hp = extRo + extRd * tCut;
-        extRo = rotYTheta(hp, rotRad);
-        extRd = rotYTheta(extRd, rotRad);
-        extRo += extRd * 0.002;
-        needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 5.5) {
-      float tDisk = rayHitRingDiskAt(extRo, extRd, vec3(0.0, uRingParams.z, 0.0), uRingParams.x);
-      if (tDisk < extHit.t) {
-        extRo = extRo + extRd * (tDisk + 0.002);
-        raySheet = 1.0 - raySheet;
-        needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 6.5) {
+#endif
+
+#if defined(MODE_SCREW)
       float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
       if (tCut < extHit.t) {
         extRo = extRo + extRd * (tCut + 0.002);
         extRo.y += (extRd.x < 0.0 ? uScrewH : -uScrewH);
         needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 8.5) {
-      float tA = rayHitRectPortalAtX(extRo, extRd, uDoorA, 0.0);
-      float tB = rayHitRectPortalAtX(extRo, extRd, uDoorB, 0.0);
-      float tDoor = min(tA, tB);
-      if (tDoor < extHit.t) {
-        bool hitA = tA <= tB;
-        vec3 hp = extRo + extRd * tDoor;
-        float mult = hitA ? (1.0 / uDoorScale) : uDoorScale;
-        float outZ = hitA ? uDoorB.x : uDoorA.x;
-        float epsZ = extRd.z >= 0.0 ? 0.004 : -0.004;
-        extRo = vec3(uDoorMirror * hp.x * mult, hp.y * mult, outZ + epsZ);
-        extRd = normalize(vec3(uDoorMirror * extRd.x, extRd.y, extRd.z));
-        needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 9.5) {
-      // Non-Abelian Twin Hoops (9): Gold A=(0 1) left, Silver B=(1 2) right!
-      float tA = rayHitRingDiskAt(extRo, extRd, vec3(-2.15, uRingParams.z, 0.0), uRingParams.x);
-      float tB = rayHitRingDiskAt(extRo, extRd, vec3( 2.15, uRingParams.z, 0.0), uRingParams.x);
-      float tD = min(tA, tB);
-      if (tD < extHit.t) {
-        bool hitA = tA <= tB;
-        float nextSheet = hitA
-          ? (raySheet < 0.5 ? 1.0 : (raySheet < 1.5 ? 0.0 : 2.0))
-          : (raySheet > 1.5 ? 1.0 : (raySheet > 0.5 ? 2.0 : 0.0));
-        if (abs(nextSheet - raySheet) > 0.5) {
-          extRo = extRo + extRd * (tD + 0.002);
-          raySheet = nextSheet;
-          needSecondTrace = true;
-        } else {
-          needExteriorShade = true;
-        }
-      } else {
-        needExteriorShade = true;
-      }
-    } else if (uAnomalyKind < 10.5) {
-      // Hyperbolic Saddle Pillar (10): exact 2-chart atlas with excess angle uDeficitRad
-      float halfE = 0.5 * uDeficitRad;
-      float rot = 3.14159265 - halfE;
-      if (raySheet < 0.5) {
-        float tCut = rayHitHalfPlane(extRo, extRd, 3.14159265, uPillarCore);
-        if (tCut < extHit.t) {
-          float sgn = extRd.x < 0.0 ? 1.0 : -1.0;
-          vec3 hp = extRo + extRd * tCut;
-          extRo = rotYTheta(hp, sgn * rot);
-          extRd = rotYTheta(extRd, sgn * rot);
-          extRo += extRd * 0.002;
-          raySheet = 1.0;
-          // Exact 2-hop check across Chart 1's hidden wedge back into Chart 0
-          float tExit = rayHitHalfPlane(extRo, extRd, sgn * halfE, uPillarCore);
-          if (tExit < INF) {
-            float tLim = INF;
-            if (extRd.y < -1e-6 && extRo.y > 0.0005) tLim = min(tLim, -extRo.y / extRd.y);
-            vec3 nTmp;
-            tLim = min(tLim, hitAABB(extRo, extRd, vec3(-1.85, 0.0, 7.85), vec3(1.85, 7.1, 11.15), nTmp));
-            float aC = dot(extRd.xz, extRd.xz);
-            if (aC > 1e-8) {
-              float bC = dot(extRo.xz, extRd.xz);
-              float dC = bC * bC - aC * (dot(extRo.xz, extRo.xz) - COURT_HALF * COURT_HALF);
-              if (dC >= 0.0) tLim = min(tLim, (-bC + sqrt(dC)) / aC);
-            }
-            if (tExit < tLim) {
-              vec3 hp2 = extRo + extRd * tExit;
-              extRo = rotYTheta(hp2, sgn * rot);
-              extRd = rotYTheta(extRd, sgn * rot);
-              extRo += extRd * 0.002;
-              raySheet = 0.0;
-            }
-          }
-          needSecondTrace = true;
-        } else {
-          needExteriorShade = true;
-        }
-      } else {
-        float tPos = rayHitHalfPlane(extRo, extRd,  halfE, uPillarCore);
-        float tNeg = rayHitHalfPlane(extRo, extRd, -halfE, uPillarCore);
-        float tCut = min(tPos, tNeg);
-        if (tCut < extHit.t) {
-          float sgn = tPos <= tNeg ? 1.0 : -1.0;
-          vec3 hp = extRo + extRd * tCut;
-          extRo = rotYTheta(hp, sgn * rot);
-          extRd = rotYTheta(extRd, sgn * rot);
-          extRo += extRd * 0.002;
-          raySheet = 0.0;
-          needSecondTrace = true;
-        } else {
-          needExteriorShade = true;
-        }
-      }
-    } else if (uAnomalyKind < 11.5) {
-      // Quarter-Turn Wall-Walk Doorway (11)
+      } else { needExteriorShade = true; break; }
+#endif
+
+#if defined(MODE_QUARTER_TURN)
       float tS = INF, tN = INF;
       if (abs(extRd.z) > 1e-7) {
         float ts = (3.5 - extRo.z) / extRd.z;
@@ -2621,10 +2722,10 @@ void main() {
         extRo = rollZ90(vec3(hp.xy, outZ + epsZ), sgn);
         extRd = normalize(rollZ90(extRd, sgn));
         needSecondTrace = true;
-      } else {
-        needExteriorShade = true;
-      }
-    } else {
+      } else { needExteriorShade = true; break; }
+#endif
+
+#if defined(MODE_ARBORETUM)
       // Grand Portal Arboretum (12): 7 disjoint specimens + compositional flat -> sphere ray-tracing!
       float tRing = rayHitRingDiskAt(extRo, extRd, vec3(-4.8, 1.56, 6.6), 1.45);
       float tTwin = rayHitRingDiskAt(extRo, extRd, vec3(14.5, 1.56, -0.6), 1.48);
@@ -2672,7 +2773,6 @@ void main() {
             float epsZ = extRd.z >= 0.0 ? 0.004 : -0.004;
             extRo = vec3(-14.5 + (hp.x + 14.5) * mult, hp.y * mult, outZ + epsZ);
           }
-          // Re-check all 4 spheres AFTER passing through the flat portal (true compositional ray-tracing!)
           sRP3 = hitSphere(extRo, extRd, uMouthA, uROut);
           sBag = hitSphere(extRo, extRd, uMouthB, uROut);
           sWhA = hitSphere(extRo, extRd, cWhA, uROut);
@@ -2732,32 +2832,37 @@ void main() {
         }
       } else {
         needExteriorShade = true;
+        break;
       }
+#endif
     }
-  }
 
-  // Stage 2: Curved radial geodesic transit (Wormhole / RP^3 / Bag of Gold / Arboretum spheres)
-  if (enterThroat) {
-    vec3 wCol, nextRo, nextRd;
-    int res;
-    if (useBagIntegrator) {
+#if defined(MODE_THROAT) || defined(MODE_BAG) || defined(MODE_ARBORETUM) || defined(MODE_ALL)
+    if (enterThroat) {
+      vec3 wCol, nextRo, nextRd;
+      int res = 2;
+#if defined(MODE_BAG)
       res = integrateBag(tEll, tU, tVEll, tVPerp, wCol, nextRo, nextRd);
-    } else {
+#elif defined(MODE_THROAT)
       res = integrateThroat(tEll, tU, tVEll, tVPerp, thCtrA, thCtrB, thGlue, wCol, nextRo, nextRd);
-    }
-    if (res == 1) {
-      finalColor = wCol;
-    } else {
+#else
+      if (useBagIntegrator) {
+        res = integrateBag(tEll, tU, tVEll, tVPerp, wCol, nextRo, nextRd);
+      } else {
+        res = integrateThroat(tEll, tU, tVEll, tVPerp, thCtrA, thCtrB, thGlue, wCol, nextRo, nextRd);
+      }
+#endif
+      if (res == 1) {
+        finalColor = wCol;
+        break;
+      }
       extRo = nextRo;
       extRd = nextRd;
       needSecondTrace = true;
     }
-  }
+#endif
 
-  // Single second exterior trace site (keeps WebGL2 / SwiftShader shader IR super compact!)
-  if (needSecondTrace) {
-    extHit = traceExterior(extRo, extRd, raySheet);
-    needExteriorShade = true;
+    if (!needSecondTrace) break;
   }
 
   // Single shading site for exterior hits
@@ -2772,9 +2877,7 @@ void main() {
     }
   }
 
-  // Optional optical-understanding overlay: exact photon-sphere hairline at b = rMin
-  // (separating far-side transmitted rays inside from boomerang Einstein-ring rays outside)
-  // plus subtle outer mouth rim at b = rOut!
+#if defined(MODE_THROAT) || defined(MODE_BAG) || defined(MODE_ARBORETUM) || defined(MODE_ALL)
   if (uShowCritRing > 0.5 && entryImpactB >= 0.0) {
     float critR = useBagIntegrator ? uBagParams.y : uRMin;
     float critW = max(0.012, uROut * 0.011);
@@ -2786,10 +2889,39 @@ void main() {
     finalColor = mix(finalColor, vec3(1.45, 1.05, 0.28), clamp(critLine * 0.92, 0.0, 1.0));
     finalColor = mix(finalColor, vec3(0.82, 0.92, 1.15), clamp(rimLine * 0.55, 0.0, 1.0));
   }
+#endif
 
   gl_FragColor = vec4(toneMap(finalColor), 1.0);
 }
 `;
+
+export type GeodesicShaderMode =
+  | 'arboretum'
+  | 'throat'
+  | 'bag'
+  | 'screw'
+  | 'quarter-turn'
+  | 'courtyard';
+
+export function shaderModeForAnomaly(kind: string): GeodesicShaderMode {
+  if (kind === 'arboretum') return 'arboretum';
+  if (kind === 'wormhole' || kind === 'rp3') return 'throat';
+  if (kind === 'bag') return 'bag';
+  if (kind === 'screw') return 'screw';
+  if (kind === 'quarter-turn') return 'quarter-turn';
+  return 'courtyard';
+}
+
+export function getGeodesicFragmentShader(mode: GeodesicShaderMode): string {
+  const macro =
+    mode === 'arboretum' ? '#define MODE_ARBORETUM 1'
+    : mode === 'throat' ? '#define MODE_THROAT 1'
+    : mode === 'bag' ? '#define MODE_BAG 1'
+    : mode === 'screw' ? '#define MODE_SCREW 1'
+    : mode === 'quarter-turn' ? '#define MODE_QUARTER_TURN 1'
+    : '#define MODE_COURTYARD 1';
+  return `${macro}\n${GEODESIC_FS}`;
+}
 
 export function createGeodesicUniforms(atlas: THREE.Texture) {
   const mkPos = Array.from({ length: 8 }, () => new THREE.Vector3());
