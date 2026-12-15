@@ -160,6 +160,51 @@
   color: var(--dim);
 }
 
+.ls-diag-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.ls-diag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  color: var(--fg);
+  cursor: pointer;
+  user-select: none;
+}
+
+.ls-diag-toggle input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.ls-diag-legend {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  font-size: 10px;
+  color: var(--dim);
+  margin-top: 2px;
+}
+
+.ls-diag-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ls-diag-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
 .ls-diag-svg {
   width: 100%;
   max-height: 162px;

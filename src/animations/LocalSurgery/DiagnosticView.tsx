@@ -11,6 +11,7 @@ import {
 } from './math/worldEngine';
 import type { PlacedMarker, TrailPoint, Vec3 } from './math/types';
 import type { WormholeGluing } from './math/wormholeAnomaly';
+import type { TracedFanRay } from './math/rayFan';
 
 export interface DiagnosticViewProps {
   snapshot: DiagnosticSnapshot;
@@ -21,6 +22,9 @@ export interface DiagnosticViewProps {
   pavilionWalls: boolean;
   markers: readonly PlacedMarker[];
   trail: readonly TrailPoint[];
+  rayFan: readonly TracedFanRay[];
+  showRayFan: boolean;
+  onToggleRayFan: (on: boolean) => void;
 }
 
 /**
@@ -41,6 +45,9 @@ export default function DiagnosticView({
   pavilionWalls,
   markers,
   trail,
+  rayFan,
+  showRayFan,
+  onToggleRayFan,
 }: DiagnosticViewProps) {
   const L = coeffs.halfLength;
   const rOut = coeffs.rOut;
@@ -108,9 +115,19 @@ export default function DiagnosticView({
         </div>
       </div>
 
-      {/* 1. Top-down courtyard map */}
+      {/* 1. Top-down courtyard map + live bent geodesic ray fan */}
       <div className="ls-diag-block">
-        <div className="ls-diag-label">Exterior chart ℝ³ (top-down · North ↑)</div>
+        <div className="ls-diag-row">
+          <div className="ls-diag-label">Exterior chart ℝ³ (top-down · North ↑)</div>
+          <label className="ls-diag-toggle">
+            <input
+              type="checkbox"
+              checked={showRayFan}
+              onChange={(e) => onToggleRayFan(e.target.checked)}
+            />
+            <span>Light rays</span>
+          </label>
+        </div>
         <svg viewBox="0 0 220 220" className="ls-diag-svg" aria-label="Courtyard map">
           <rect x="10" y="10" width="200" height="200" rx="6" fill="rgba(128,128,128,0.08)" stroke="currentColor" strokeOpacity="0.22" />
 
@@ -146,7 +163,7 @@ export default function DiagnosticView({
             cx={mapX(mouthA[0])}
             cy={mapZ(mouthA[2])}
             r={mapR(rOut)}
-            fill="rgba(218, 134, 52, 0.16)"
+            fill="rgba(218, 134, 52, 0.14)"
             stroke="#d88534"
             strokeWidth="1.5"
           />
@@ -154,12 +171,69 @@ export default function DiagnosticView({
             cx={mapX(mouthB[0])}
             cy={mapZ(mouthB[2])}
             r={mapR(rOut)}
-            fill="rgba(68, 146, 218, 0.16)"
+            fill="rgba(68, 146, 218, 0.14)"
             stroke="#4492da"
             strokeWidth="1.5"
           />
+          {/* Inner critical-radius circles r_min showing the exact transmission core! */}
+          <circle
+            cx={mapX(mouthA[0])}
+            cy={mapZ(mouthA[2])}
+            r={mapR(rMin)}
+            fill="none"
+            stroke="#d8a234"
+            strokeOpacity="0.6"
+            strokeWidth="0.9"
+            strokeDasharray="2 2"
+          />
+          <circle
+            cx={mapX(mouthB[0])}
+            cy={mapZ(mouthB[2])}
+            r={mapR(rMin)}
+            fill="none"
+            stroke="#d8a234"
+            strokeOpacity="0.6"
+            strokeWidth="0.9"
+            strokeDasharray="2 2"
+          />
           <text x={mapX(mouthA[0])} y={mapZ(mouthA[2]) + 3} textAnchor="middle" className="ls-svg-mouth">A</text>
           <text x={mapX(mouthB[0])} y={mapZ(mouthB[2]) + 3} textAnchor="middle" className="ls-svg-mouth">B</text>
+
+          {/* Live geodesic light-ray bundle from camera eye */}
+          {showRayFan && rayFan.map((ray, idx) => {
+            const stroke = ray.outcome === 'transmitted'
+              ? '#189e8c'
+              : ray.outcome === 'deflected'
+                ? '#e0861c'
+                : 'currentColor';
+            const op = ray.outcome === 'miss' ? 0.18 : 0.78;
+            const sw = ray.outcome === 'miss' ? 0.8 : 1.35;
+            return (
+              <g key={idx}>
+                {ray.exteriorSegments.map((seg, si) => (
+                  <polyline
+                    key={`e${si}`}
+                    points={seg.map(([x, z]) => `${mapX(x).toFixed(1)},${mapZ(z).toFixed(1)}`).join(' ')}
+                    fill="none"
+                    stroke={stroke}
+                    strokeOpacity={op}
+                    strokeWidth={sw}
+                    strokeDasharray={ray.outcome === 'miss' ? '2 2' : undefined}
+                  />
+                ))}
+                {ray.interiorCurve.length > 1 && (
+                  <polyline
+                    points={ray.interiorCurve.map(([x, z]) => `${mapX(x).toFixed(1)},${mapZ(z).toFixed(1)}`).join(' ')}
+                    fill="none"
+                    stroke={stroke}
+                    strokeOpacity={0.55}
+                    strokeWidth={1.15}
+                    strokeDasharray={ray.outcome === 'transmitted' ? '2.5 2' : undefined}
+                  />
+                )}
+              </g>
+            );
+          })}
 
           {/* Trail */}
           {trailSegments.map((seg, i) => (
@@ -191,6 +265,12 @@ export default function DiagnosticView({
             strokeWidth="1.5"
           />
         </svg>
+        {showRayFan && (
+          <div className="ls-diag-legend">
+            <span><i style={{ background: '#189e8c' }} />Through (b &lt; rₘᵢₙ)</span>
+            <span><i style={{ background: '#e0861c' }} />Boomerang (b &gt; rₘᵢₙ)</span>
+          </div>
+        )}
       </div>
 
       {/* 2. Exact C^2 throat radial profile r(ell) */}

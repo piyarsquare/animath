@@ -17,7 +17,12 @@ import {
   len3,
   norm3,
 } from '../math/types';
-import { SmoothWormholeAnomaly } from '../math/wormholeAnomaly';
+import {
+  LENS_PRESETS,
+  SmoothWormholeAnomaly,
+  wormholeConfigForMode,
+} from '../math/wormholeAnomaly';
+import { traceCameraRayFan, traceSingleHorizontalRay } from '../math/rayFan';
 import { LocalSurgeryWorld } from '../math/worldEngine';
 
 describe('LocalSurgery throat metric C^2 compact support', () => {
@@ -252,5 +257,44 @@ describe('SmoothWormholeAnomaly chart transitions and holonomy', () => {
     expect(pinch.diagnostic().handedness).toBe(-1);
     expect(Number.isFinite(pinch.diagnostic().pos[0])).toBe(true);
     expect(Number.isFinite(pinch.diagnostic().pos[2])).toBe(true);
+  });
+
+  it('floats naked portal spheres cleanly above y = 0 and classifies ray-fan geodesics by b vs rMin', () => {
+    const nakedCfg = wormholeConfigForMode({
+      pavilionWalls: false,
+      waistRatio: LENS_PRESETS.lens.waistRatio,
+      lengthFactor: LENS_PRESETS.lens.lengthFactor,
+      gluing: 'non-orientable',
+    });
+    const wh = new SmoothWormholeAnomaly(nakedCfg);
+    // Floating mouths stay strictly above courtyard floor y = 0 and strictly disjoint
+    for (const m of wh.mouths()) {
+      expect(m.center[1] - m.radius).toBeGreaterThan(0.01);
+    }
+    expect(wh.mouthGap()).toBeGreaterThan(2.0);
+
+    // Ray fan from South courtyard looking straight North into Mouth A
+    const fan = traceCameraRayFan(wh, [0, 1.56, 8.6], [0, 0, -1], [1, 0, 0], 15, 0.35);
+    const transmitted = fan.filter((r) => r.outcome === 'transmitted');
+    const deflected = fan.filter((r) => r.outcome === 'deflected');
+    const missed = fan.filter((r) => r.outcome === 'miss');
+    expect(transmitted.length).toBeGreaterThan(0);
+    expect(deflected.length).toBeGreaterThan(0);
+    expect(missed.length).toBeGreaterThan(0);
+
+    // Every transmitted ray satisfies b < rMin; every deflected ray satisfies b > rMin!
+    for (const r of transmitted) {
+      expect(r.impactB).not.toBeNull();
+      expect(r.impactB!).toBeLessThan(wh.coeffs.rMin);
+    }
+    for (const r of deflected) {
+      expect(r.impactB).not.toBeNull();
+      expect(r.impactB!).toBeGreaterThan(wh.coeffs.rMin * 0.99);
+    }
+
+    // Center ray aimed directly at Mouth A transmits cleanly straight out Mouth B
+    const centerRay = traceSingleHorizontalRay(wh, [0, 1.56, 8.6], [0, 0, -1]);
+    expect(centerRay.outcome).toBe('transmitted');
+    expect(centerRay.impactB!).toBeLessThan(1e-6);
   });
 });

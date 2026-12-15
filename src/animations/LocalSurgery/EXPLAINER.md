@@ -21,9 +21,16 @@ The radial profile $r(\ell)$ is an even degree-6 polynomial joining flat space $
 
 Across the throat, the boundary spheres glue via $G = \operatorname{diag}(-1, +1, -1)$ ($\det G = +1$). Because moving from Mouth A to Mouth B also flips the radial normal from inward to outward, the full 3D chart transition has determinant $-\det G = -1$: this forms the non-orientable handle $\mathbb{R}^3 \# (S^2 \tilde{\times} S^1)$, the 3D analog of replacing two disks on a plane with a Klein handle. Switching **Gluing** to *Orientable* changes $G$ to $\operatorname{diag}(+1, +1, -1)$ ($\det = +1$), letting you compare the exact same felt constriction without orientation reversal.
 
-Both your movement (with Levi-Civita parallel transport of your reference frame) and every pixel's light ray integrate the **same geodesic equation** of $ds^2$ — there are no glowing portals, teleport triggers, or scripted camera flips. Dialing **Waist radius $r_{\min}$** down toward `0.12 m` lets you feel the throat approach a pinch singularity while remaining a smooth manifold; toggling **Pavilion walls** off reveals the bare spherical mouths lensing the courtyard directly.
+Both your movement (with Levi-Civita parallel transport of your reference frame) and every pixel's light ray integrate the **same geodesic equation** of $ds^2$ — there are no glowing portals, teleport triggers, or scripted camera flips.
 
-Open **Layout → Diagnostic** in the top bar for a separate exterior schematic showing the two mouths, the exact profile $r(\ell)$, your color-coded geodesic trail, and your true frame determinant.
+### Reading the naked sphere's lensing
+
+In **Naked sphere** mode, two $1.50\text{ m}$-radius mouths float cleanly above inlaid bronze rings on the courtyard paving. Light rays entering a mouth conserve angular momentum $b = R_{\text{out}} \sin\alpha$, splitting the sphere's face cleanly at the **photon sphere** $b = r_{\min}$:
+
+- **Inside the critical circle ($b < r_{\min}$):** rays clear the narrow waist and emerge from the far mouth — showing the mirror-reversed other side of the courtyard.
+- **Outside the critical circle ($b > r_{\min}$):** rays cannot fit through the waist; they bend around the throat and boomerang back out the *same* mouth, forming Einstein rings of your own side.
+
+Use the **Window / Lens / Pinch** presets (or the **Waist opening $r_{\min}/R$** slider) to sweep from an 86% clear mirror-window down to deep multi-ring lensing, toggle **Photon sphere ring ($b = r_{\min}$)** to highlight the exact gold boundary circle directly on the sphere, and open **Layout → Diagnostic** to watch live bent light rays (teal = through, amber = boomerang) alongside the top-down map, throat profile $r(\ell)$, trail, and frame determinant. Switch **Portal form** to **Stone room** for the enclosed vaulted chamber experience.
 
 ### Possible sources & where to go further
 

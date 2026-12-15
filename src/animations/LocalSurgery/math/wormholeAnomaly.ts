@@ -56,11 +56,67 @@ export interface WormholeConfig {
   pavilionWalls: boolean;
 }
 
+export const ROOM_R_OUT = 2.6;
+export const NAKED_R_OUT = 1.5;
+
+export type LensPresetId = 'window' | 'lens' | 'pinch';
+
+export interface LensPreset {
+  id: LensPresetId;
+  label: string;
+  /** Ratio rMin / rOut (equals the critical sine sin(alpha_crit) separating transmitted vs deflected light!). */
+  waistRatio: number;
+  lengthFactor: number;
+  note: string;
+}
+
+export const LENS_PRESETS: Record<LensPresetId, LensPreset> = {
+  window: {
+    id: 'window',
+    label: 'Window',
+    waistRatio: 0.86,
+    lengthFactor: 1.55,
+    note: 'Thin curved collar: 86% of the mouth shows a clear view through, with lensing confined to a narrow rim.',
+  },
+  lens: {
+    id: 'lens',
+    label: 'Lens',
+    waistRatio: 0.6,
+    lengthFactor: 1.85,
+    note: 'Balanced throat: inner 60% looks through to the other side; outer halo bends light from your own side around the waist.',
+  },
+  pinch: {
+    id: 'pinch',
+    label: 'Pinch',
+    waistRatio: 0.18,
+    lengthFactor: 2.15,
+    note: 'Deep near-pinch throat: strong multi-orbit Einstein rings outside, tight physical squeeze inside.',
+  },
+};
+
+export function wormholeConfigForMode(opts: {
+  pavilionWalls: boolean;
+  waistRatio: number;
+  lengthFactor: number;
+  gluing: WormholeGluing;
+}): WormholeConfig {
+  const rOut = opts.pavilionWalls ? ROOM_R_OUT : NAKED_R_OUT;
+  const ratio = Math.max(0.08, Math.min(0.92, opts.waistRatio));
+  return {
+    ...DEFAULT_WORMHOLE_CONFIG,
+    rOut,
+    rMin: Math.max(0.08, Math.min(rOut - 0.08, rOut * ratio)),
+    lengthFactor: opts.lengthFactor,
+    gluing: opts.gluing,
+    pavilionWalls: opts.pavilionWalls,
+  };
+}
+
 export const DEFAULT_WORMHOLE_CONFIG: WormholeConfig = {
   id: 'chamber-1',
   mouthACenter: [0, 1.56, 2.85],
   mouthBCenter: [0, 1.56, -2.85],
-  rOut: 2.6,
+  rOut: ROOM_R_OUT,
   rMin: 0.55,
   lengthFactor: 2.0,
   gluing: 'non-orientable',

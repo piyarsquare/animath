@@ -7,7 +7,15 @@ import { Slider, Pills, Checkbox, Select, Note } from '../../components/ControlP
 import { usePersistentState } from '../../lib/usePersistentState';
 import { poseParams, pNum, pStr } from '../../lib/debugPose';
 import { LocalSurgeryWorld, EYE_HEIGHT, type DiagnosticSnapshot } from './math/worldEngine';
-import { DEFAULT_WORMHOLE_CONFIG, type WormholeGluing } from './math/wormholeAnomaly';
+import {
+  LENS_PRESETS,
+  NAKED_R_OUT,
+  ROOM_R_OUT,
+  wormholeConfigForMode,
+  type LensPresetId,
+  type WormholeGluing,
+} from './math/wormholeAnomaly';
+import { traceCameraRayFan, type TracedFanRay } from './math/rayFan';
 import { createSignAtlasTexture } from './textures';
 import {
   GEODESIC_VS,
@@ -52,16 +60,34 @@ export default function LocalSurgery() {
   const bootGluing = pStr(boot, 'gluing', '');
   const bootLook = pStr(boot, 'look', '');
   const bootWalls = pStr(boot, 'walls', '');
+  const bootMode = pStr(boot, 'mode', '');
+  const bootPreset = pStr(boot, 'preset', '');
   const bootDiag = pStr(boot, 'diag', '');
+  const bootRing = pStr(boot, 'ring', '');
 
   const [gluing, setGluing] = useState<WormholeGluing>(() =>
     bootGluing === 'orientable' ? 'orientable' : 'non-orientable');
-  const [rMin, setRMin] = useState<number>(() => {
-    const v = pNum(boot, 'rmin', NaN);
-    return Number.isFinite(v) ? Math.max(0.12, Math.min(2.2, v)) : DEFAULT_WORMHOLE_CONFIG.rMin;
+  // Default to the floating Naked Sphere portal (cleanly above the paving); Stone Room is one click away
+  const [pavilionWalls, setPavilionWalls] = useState<boolean>(() => {
+    if (bootMode === 'room' || bootWalls === '1') return true;
+    if (bootMode === 'naked' || bootWalls === '0') return false;
+    return false;
   });
-  const [lengthFactor, setLengthFactor] = useState<number>(DEFAULT_WORMHOLE_CONFIG.lengthFactor);
-  const [pavilionWalls, setPavilionWalls] = useState<boolean>(() => bootWalls !== '0');
+  const initPreset: LensPresetId =
+    bootPreset === 'window' || bootPreset === 'pinch' || bootPreset === 'lens' ? bootPreset : 'lens';
+  const [waistRatio, setWaistRatio] = useState<number>(() => {
+    const ratio = pNum(boot, 'ratio', NaN);
+    if (Number.isFinite(ratio)) return Math.max(0.08, Math.min(0.92, ratio));
+    const rmin = pNum(boot, 'rmin', NaN);
+    if (Number.isFinite(rmin)) {
+      const rOut0 = (bootMode === 'room' || bootWalls === '1') ? ROOM_R_OUT : NAKED_R_OUT;
+      return Math.max(0.08, Math.min(0.92, rmin / rOut0));
+    }
+    return LENS_PRESETS[initPreset].waistRatio;
+  });
+  const [lengthFactor, setLengthFactor] = useState<number>(() => LENS_PRESETS[initPreset].lengthFactor);
+  const [showCritRing, setShowCritRing] = useState<boolean>(() => bootRing === '1');
+  const [showRayFan, setShowRayFan] = useState<boolean>(true);
   const [lookId, setLookId] = useState<SurgeryLookId>(() =>
     bootLook === 'golden' || bootLook === 'twilight' || bootLook === 'afternoon' ? bootLook : 'afternoon');
   const [lensMm, setLensMm] = useState<number>(() => {
@@ -79,14 +105,11 @@ export default function LocalSurgery() {
   const resolvedQuality: 0 | 1 | 2 | 3 = qualitySetting === 'auto' ? autoQuality : qualitySetting;
 
   // World engine (pure TS geodesic + Levi-Civita transport core)
+  const defaultStartZ = pavilionWalls ? 12.2 : 8.6;
   const worldRef = useRef<LocalSurgeryWorld | null>(null);
   if (!worldRef.current) {
-    const w = new LocalSurgeryWorld({
-      gluing,
-      rMin,
-      lengthFactor,
-      pavilionWalls,
-    });
+    const initCfg = wormholeConfigForMode({ pavilionWalls, waistRatio, lengthFactor, gluing });
+    const w = new LocalSurgeryWorld(initCfg);
     const bx = pNum(boot, 'x', NaN);
     const bz = pNum(boot, 'z', NaN);
     const byaw = pNum(boot, 'yaw', 0);
@@ -95,9 +118,9 @@ export default function LocalSurgery() {
     if (Number.isFinite(bell)) {
       w.setThroatPose(bell, byaw, bpitch);
     } else if (Number.isFinite(bx) || Number.isFinite(bz)) {
-      w.recenter([Number.isFinite(bx) ? bx : 0, EYE_HEIGHT, Number.isFinite(bz) ? bz : 12.2], byaw, bpitch);
-    } else if (byaw !== 0 || bpitch !== 0) {
-      w.recenter([0, EYE_HEIGHT, 12.2], byaw, bpitch);
+      w.recenter([Number.isFinite(bx) ? bx : 0, EYE_HEIGHT, Number.isFinite(bz) ? bz : defaultStartZ], byaw, bpitch);
+    } else {
+      w.recenter([0, EYE_HEIGHT, defaultStartZ], byaw, bpitch);
     }
     if (pStr(boot, 'marker', '') === '1') {
       w.dropMarker();
@@ -105,8 +128,13 @@ export default function LocalSurgery() {
     worldRef.current = w;
   }
 
-  // Diagnostic React snapshot (throttled ~10 Hz so the rAF render loop never stalls React)
+  // Diagnostic React snapshot + live geodesic ray-bundle fan (throttled ~10 Hz)
   const [diag, setDiag] = useState<DiagnosticSnapshot>(() => worldRef.current!.diagnostic());
+  const [rayFan, setRayFan] = useState<TracedFanRay[]>(() => {
+    const w = worldRef.current!;
+    const b = w.cameraBasis();
+    return b.inThroat ? [] : traceCameraRayFan(w.wormhole, b.pos, b.extFwd, b.extRight, 13, 0.44);
+  });
   const [, setDiagVersion] = useState(0);
 
   // Sync control state to refs read inside the WebGL rAF loop
@@ -114,6 +142,7 @@ export default function LocalSurgery() {
   const lensRef = useRef(lensMm);
   const groundedRef = useRef(grounded);
   const speedRef = useRef(moveSpeed);
+  const showCritRingRef = useRef(showCritRing);
   const qualityRef = useRef<0 | 1 | 2 | 3>(resolvedQuality);
   const qualitySettingRef = useRef<QualitySetting>(qualitySetting);
   const keysRef = useRef<Record<MoveKey, boolean>>({
@@ -124,14 +153,19 @@ export default function LocalSurgery() {
   useEffect(() => { lensRef.current = lensMm; }, [lensMm]);
   useEffect(() => { groundedRef.current = grounded; }, [grounded]);
   useEffect(() => { speedRef.current = moveSpeed; }, [moveSpeed]);
+  useEffect(() => { showCritRingRef.current = showCritRing; }, [showCritRing]);
   useEffect(() => { qualityRef.current = resolvedQuality; }, [resolvedQuality]);
   useEffect(() => { qualitySettingRef.current = qualitySetting; }, [qualitySetting]);
 
   useEffect(() => {
-    worldRef.current?.updateWormhole({ gluing, rMin, lengthFactor, pavilionWalls });
-    setDiag(worldRef.current!.diagnostic());
+    const w = worldRef.current;
+    if (!w) return;
+    w.updateWormhole(wormholeConfigForMode({ pavilionWalls, waistRatio, lengthFactor, gluing }));
+    const b = w.cameraBasis();
+    setDiag(w.diagnostic());
+    setRayFan(b.inThroat ? [] : traceCameraRayFan(w.wormhole, b.pos, b.extFwd, b.extRight, 13, 0.44));
     setDiagVersion((v) => v + 1);
-  }, [gluing, rMin, lengthFactor, pavilionWalls]);
+  }, [gluing, waistRatio, lengthFactor, pavilionWalls]);
 
   // Actions
   const handleDropMarker = useCallback(() => {
@@ -154,10 +188,12 @@ export default function LocalSurgery() {
   const handleRecenter = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
-    w.recenter();
+    w.recenter([0, EYE_HEIGHT, pavilionWalls ? 12.2 : 8.6], 0, 0);
+    const b = w.cameraBasis();
     setDiag(w.diagnostic());
+    setRayFan(b.inThroat ? [] : traceCameraRayFan(w.wormhole, b.pos, b.extFwd, b.extRight, 13, 0.44));
     setDiagVersion((v) => v + 1);
-  }, []);
+  }, [pavilionWalls]);
 
   // Keyboard controls (WASD / Arrows + E/Q fly + M drop marker)
   useEffect(() => {
@@ -346,6 +382,7 @@ export default function LocalSurgery() {
       uniforms.uGluing.value.set(gSign[0], gSign[1], gSign[2]);
       uniforms.uPavilionWalls.value = cfg.pavilionWalls ? 1 : 0;
       uniforms.uAperture.value = cfg.corridorAperture;
+      uniforms.uShowCritRing.value = showCritRingRef.current ? 1 : 0;
 
       uniforms.uSunDir.value.set(look.sunDir[0], look.sunDir[1], look.sunDir[2]).normalize();
       uniforms.uSunCol.value.set(look.sunCol[0], look.sunCol[1], look.sunCol[2]);
@@ -370,6 +407,7 @@ export default function LocalSurgery() {
       if (diagAcc >= 0.1) {
         diagAcc = 0;
         setDiag(world.diagnostic());
+        setRayFan(basis.inThroat ? [] : traceCameraRayFan(world.wormhole, basis.pos, basis.extFwd, basis.extRight, 13, 0.44));
       }
 
       rafId = requestAnimationFrame(tick);
@@ -462,8 +500,50 @@ export default function LocalSurgery() {
   }, [activeLook]);
 
   // ── Panels ─────────────────────────────────────────────────────────────
+  const activeROut = pavilionWalls ? ROOM_R_OUT : NAKED_R_OUT;
+  const activeRMin = Math.max(0.08, Math.min(activeROut - 0.08, activeROut * waistRatio));
+  const matchedPreset: LensPresetId | 'custom' =
+    Math.abs(waistRatio - LENS_PRESETS.window.waistRatio) < 0.03 ? 'window'
+    : Math.abs(waistRatio - LENS_PRESETS.lens.waistRatio) < 0.03 ? 'lens'
+    : Math.abs(waistRatio - LENS_PRESETS.pinch.waistRatio) < 0.03 ? 'pinch'
+    : 'custom';
+
+  const applyLensPreset = (id: LensPresetId) => {
+    const p = LENS_PRESETS[id];
+    setWaistRatio(p.waistRatio);
+    setLengthFactor(p.lengthFactor);
+  };
+
   const chamberNode = (
     <>
+      <Pills
+        label="Portal form"
+        options={[
+          { value: 'naked', label: 'Naked sphere' },
+          { value: 'room', label: 'Stone room' },
+        ]}
+        value={pavilionWalls ? 'room' : 'naked'}
+        onChange={(v) => setPavilionWalls(v === 'room')}
+      />
+      <Pills
+        label="Lensing profile"
+        options={[
+          { value: 'window', label: 'Window' },
+          { value: 'lens', label: 'Lens' },
+          { value: 'pinch', label: 'Pinch' },
+        ]}
+        value={matchedPreset === 'custom' ? 'lens' : matchedPreset}
+        onChange={(v) => applyLensPreset(v as LensPresetId)}
+      />
+      <Slider
+        label="Waist opening (rₘᵢₙ / R)"
+        value={waistRatio}
+        min={0.08}
+        max={0.92}
+        step={0.02}
+        onChange={setWaistRatio}
+        format={(v) => `${Math.round(v * 100)}% (${(v * activeROut).toFixed(2)} m)`}
+      />
       <Pills
         label="Gluing across throat"
         options={[
@@ -473,31 +553,15 @@ export default function LocalSurgery() {
         value={gluing}
         onChange={(v) => setGluing(v as WormholeGluing)}
       />
-      <Slider
-        label="Waist radius rₘᵢₙ"
-        value={rMin}
-        min={0.12}
-        max={2.2}
-        step={0.02}
-        onChange={setRMin}
-        format={(v) => `${v.toFixed(2)} m${v <= 0.2 ? ' (pinch)' : ''}`}
-      />
-      <Slider
-        label="Throat length"
-        value={lengthFactor}
-        min={1.55}
-        max={2.5}
-        step={0.05}
-        onChange={setLengthFactor}
-        format={(v) => `${(2 * v * (DEFAULT_WORMHOLE_CONFIG.rOut - rMin)).toFixed(1)} m`}
-      />
       <Checkbox
-        label="Stone pavilion walls"
-        checked={pavilionWalls}
-        onChange={setPavilionWalls}
+        label="Photon sphere ring (b = rₘᵢₙ)"
+        checked={showCritRing}
+        onChange={setShowCritRing}
       />
       <Note>
-        Everything outside the stone chamber is strictly flat ℝ³. Dial the waist narrow to feel the passage squeeze before opening back into the courtyard.
+        {showCritRing
+          ? 'Inside the gold ring, light crosses through to the far side; outside it, grazing light loops around the waist back to your own side.'
+          : `Window (86%) reads nearly flat; Lens (60%) balances through-view and halo; Pinch (18%) squeezes tight (${activeRMin.toFixed(2)} m waist).`}
       </Note>
     </>
   );
@@ -580,14 +644,17 @@ export default function LocalSurgery() {
       pavilionWalls={pavilionWalls}
       markers={wState.markers}
       trail={wState.trail}
+      rayFan={rayFan}
+      showRayFan={showRayFan}
+      onToggleRayFan={setShowRayFan}
     />
   );
 
   const sections: SectionDef[] = [
-    { id: 'chamber', title: 'Chamber', arch: 'subject', node: chamberNode, estHeight: 270 },
+    { id: 'chamber', title: 'Portal', arch: 'subject', node: chamberNode, estHeight: 330 },
     { id: 'view', title: 'Lighting', arch: 'view', node: viewNode, estHeight: 160 },
     { id: 'walk', title: 'Explore', arch: 'drive', node: walkNode, estHeight: 210 },
-    { id: 'diagnostic', title: 'Diagnostic', arch: 'readout', node: diagnosticNode, estHeight: 540 },
+    { id: 'diagnostic', title: 'Diagnostic', arch: 'readout', node: diagnosticNode, estHeight: 560 },
     { id: 'quality', title: 'Detail', arch: 'quality', node: qualityNode, estHeight: 140 },
   ];
 
@@ -596,7 +663,7 @@ export default function LocalSurgery() {
       id: 'stage',
       title: 'Courtyard',
       defaultRect: { x: 0, y: 0, w: 1200, h: 760 },
-      hint: 'Drag to look · WASD / arrows walk · press M to drop a marker · step into the stone chamber',
+      hint: 'Drag to look · WASD / arrows walk · press M to drop a marker · walk through the portal',
       node: (
         <div
           ref={setMountEl}

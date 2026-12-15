@@ -189,6 +189,7 @@ uniform vec3 uPolyABC;          // (a, b, c)
 uniform vec3 uGluing;           // (-1, 1, -1) non-orientable or (+1, 1, -1) orientable
 uniform float uPavilionWalls;   // 1.0 = architectural stone chamber, 0.0 = naked mouths
 uniform float uAperture;        // 0.60
+uniform float uShowCritRing;    // 1.0 = subtle gold hairline at photon sphere b = rMin & outer rim b = rOut
 uniform float uQuality;         // 0..3
 
 // Lighting & atmosphere
@@ -637,7 +638,19 @@ vec3 shadeExterior(Hit h, vec3 rd) {
       vec3 baseStone = mix(vec3(0.54, 0.48, 0.39), vec3(0.62, 0.55, 0.45), runner * 0.55);
       al = mix(baseStone * tone * grain, vec3(0.28, 0.23, 0.18), edgeBand * 0.72);
       al *= mix(0.50, 1.0, grout);
-      gloss = 0.20;
+      // In naked-sphere mode, anchor each floating mouth above the paving with an inlaid bronze ring + soft shadow
+      if (uPavilionWalls < 0.5) {
+        float dMA = length(p.xz - uMouthA.xz);
+        float dMB = length(p.xz - uMouthB.xz);
+        float dM = min(dMA, dMB);
+        float ring = exp(-pow((dM - uROut) / 0.045, 2.0));
+        float softSh = 1.0 - 0.24 * exp(-pow(dM / (uROut * 0.92), 2.2));
+        al *= softSh;
+        al = mix(al, vec3(0.68, 0.49, 0.22), ring * 0.85);
+        metal = max(metal, ring * 0.75);
+        gloss = max(gloss, ring * 0.65);
+      }
+      gloss = max(gloss, 0.20);
     }
   } else if (h.mat == 2) {
     // Dressed ashlar limestone masonry
@@ -885,11 +898,11 @@ int integrateThroat(
   float phi = 0.0;
   vec3 uCur = u0;
 
-  int maxSteps = uQuality < 0.5 ? 36 : (uQuality < 1.5 ? 52 : 68);
-  float stepFrac = uQuality < 0.5 ? 0.34 : (uQuality < 1.5 ? 0.25 : 0.19);
+  int maxSteps = uQuality < 0.5 ? 44 : (uQuality < 1.5 ? 64 : 84);
+  float stepFrac = uQuality < 0.5 ? 0.32 : (uQuality < 1.5 ? 0.23 : 0.17);
   float ap = uAperture;
 
-  for (int i = 0; i < 68; i++) {
+  for (int i = 0; i < 84; i++) {
     if (i >= maxSteps) break;
     vec2 p0 = evalProfile(ell);
     float rNow = p0.x;
@@ -985,6 +998,7 @@ void main() {
   vec3 tU = uCamU;
   float tVEll = 0.0;
   vec3 tVPerp = vec3(0.0);
+  float entryImpactB = -1.0;
 
   if (enterThroat) {
     float vEll = uThFwdEll + uThRightEll * screen.x + uThUpEll * screen.y;
@@ -1022,6 +1036,8 @@ void main() {
       float invL = inversesqrt(max(1e-12, tVEll * tVEll + dot(tVPerp, tVPerp)));
       tVEll *= invL;
       tVPerp *= invL;
+      // Conserved angular momentum b = rOut * |vPerp| (exact optical boundary: b < rMin transmits, b > rMin deflects!)
+      entryImpactB = uROut * length(tVPerp);
       enterThroat = true;
     } else {
       needExteriorShade = true;
@@ -1048,12 +1064,26 @@ void main() {
     if (extHit.t < INF) {
       finalColor = shadeExterior(extHit, extRd);
     } else if (extRo.y < 0.001) {
-      // Textured stone recess beneath naked spherical wormhole mouths
       float rings = 0.86 + 0.14 * sin(length(extRo.xz) * 7.0);
       finalColor = vec3(0.32, 0.28, 0.23) * rings * (0.65 + 0.35 * max(extRd.y, 0.0));
     } else {
       finalColor = evalSky(extRd);
     }
+  }
+
+  // Optional optical-understanding overlay: exact photon-sphere hairline at b = rMin
+  // (separating far-side transmitted rays inside from boomerang Einstein-ring rays outside)
+  // plus subtle outer mouth rim at b = rOut!
+  if (uShowCritRing > 0.5 && entryImpactB >= 0.0) {
+    float critW = max(0.012, uROut * 0.011);
+    float critLine = exp(-pow((entryImpactB - uRMin) / critW, 2.0));
+    float rimLine = exp(-pow((uROut - entryImpactB) / (uROut * 0.012), 2.0));
+    if (entryImpactB > uRMin) {
+      // Ultra-subtle warm tint on the boomerang (deflected) annulus so the two optical zones pop cleanly
+      finalColor = mix(finalColor, finalColor * vec3(1.06, 0.98, 0.88) + vec3(0.04, 0.025, 0.005), 0.35);
+    }
+    finalColor = mix(finalColor, vec3(1.45, 1.05, 0.28), clamp(critLine * 0.92, 0.0, 1.0));
+    finalColor = mix(finalColor, vec3(0.82, 0.92, 1.15), clamp(rimLine * 0.55, 0.0, 1.0));
   }
 
   gl_FragColor = vec4(toneMap(finalColor), 1.0);
@@ -1094,6 +1124,7 @@ export function createGeodesicUniforms(atlas: THREE.Texture) {
     uGluing: { value: new THREE.Vector3(-1, 1, -1) },
     uPavilionWalls: { value: 1.0 },
     uAperture: { value: 0.6 },
+    uShowCritRing: { value: 0.0 },
     uQuality: { value: 2.0 },
 
     uSunDir: { value: new THREE.Vector3(0.46, 0.76, 0.46).normalize() },
