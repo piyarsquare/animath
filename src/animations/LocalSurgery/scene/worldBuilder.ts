@@ -1,0 +1,1193 @@
+/**
+ * Pure Three.js 3D mesh scene builders for all 12 Local Surgery worlds,
+ * including the 56 m Grand Portal Arboretum (with 8 museum specimen plaques),
+ * 3-sheet courtyard variants, Escher Quarter-Turn Atrium, Screw Dislocation
+ * multi-story cloister, Bag of Gold 12-pillar Grand Rotunda, and exact-profile
+ * curved Ellis wormhole throat tunnels.
+ *
+ * Every mesh uses standard Three.js geometries and lightweight PBR materials
+ * (identical GPU footprint to Solid Worlds — zero giant ray-tracing shaders).
+ */
+
+import * as THREE from 'three';
+import type { ArboretumConfig } from '../math/arboretumAnomaly';
+import type { BagProfileCoeffs } from '../math/bagAnomaly';
+import type { FlatMirrorConfig, ScalePortalConfig } from '../math/flatPortalAnomaly';
+import type { PillarConfig } from '../math/pillarAnomaly';
+import type { QuarterTurnConfig } from '../math/quarterTurnAnomaly';
+import type { RingConfig } from '../math/ringAnomaly';
+import type { SaddlePillarConfig } from '../math/saddlePillarAnomaly';
+import type { ScrewConfig } from '../math/screwAnomaly';
+import { evalThroatRadius, type ThroatProfileCoeffs } from '../math/throatMetric';
+import type { TwinHoopsConfig } from '../math/twinHoopsAnomaly';
+import { PAVILION_BOUNDS } from '../math/worldEngine';
+import type { SurgeryMaterials } from './materials';
+import { makeLevelBadgeTexture } from './materials';
+
+/** Dispose all geometries inside a Three.js Object3D subtree (shared materials are disposed separately). */
+export function disposeGroupGeometries(root: THREE.Object3D): void {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      obj.geometry.dispose();
+    }
+  });
+}
+
+function addBox(
+  parent: THREE.Object3D,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  mat: THREE.Material,
+  castShadow = false,
+  receiveShadow = true,
+): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+  m.position.set(x, y, z);
+  m.castShadow = castShadow;
+  m.receiveShadow = receiveShadow;
+  parent.add(m);
+  return m;
+}
+
+function addCyl(
+  parent: THREE.Object3D,
+  rt: number,
+  rb: number,
+  h: number,
+  segs: number,
+  x: number,
+  y: number,
+  z: number,
+  mat: THREE.Material,
+  castShadow = false,
+): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, segs), mat);
+  m.position.set(x, y, z);
+  m.castShadow = castShadow;
+  m.receiveShadow = true;
+  parent.add(m);
+  return m;
+}
+
+/** Sculpted tiered botanical cedar topiary tree. */
+function addCedarTree(
+  parent: THREE.Object3D,
+  x: number,
+  z: number,
+  scale: number,
+  mats: SurgeryMaterials,
+  jadeVariant = false,
+): void {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.scale.setScalar(scale);
+
+  // Stone planter collar
+  addBox(g, 1.5, 0.45, 1.5, 0, 0.225, 0, mats.warmStone, true);
+  // Cedar trunk
+  addCyl(g, 0.16, 0.24, 2.2, 10, 0, 1.3, 0, mats.cedarBark, true);
+
+  const fol = jadeVariant ? mats.jadeFoliage : mats.cedarFoliage;
+  // Four sculpted evergreen tiers
+  addCyl(g, 0.2, 1.45, 1.6, 12, 0, 2.4, 0, fol, true);
+  addCyl(g, 0.18, 1.18, 1.5, 12, 0, 3.4, 0, fol, true);
+  addCyl(g, 0.14, 0.88, 1.35, 12, 0, 4.3, 0, fol, true);
+  addCyl(g, 0.04, 0.56, 1.1, 12, 0, 5.15, 0, fol, true);
+
+  parent.add(g);
+}
+
+/** Ornate freestanding bronze portal doorframe (open rectangular aperture). */
+export function addBronzeDoorframe(
+  parent: THREE.Object3D,
+  cx: number,
+  zPlane: number,
+  halfW: number,
+  height: number,
+  mats: SurgeryMaterials,
+  accentMat?: THREE.Material,
+): void {
+  const frameScale = Math.min(1.0, halfW / 1.45);
+  const postW = 0.22 * frameScale;
+  const depth = 0.28 * frameScale;
+  const trim = accentMat ?? mats.gildedGold;
+
+  // Left & right bronze pilasters + bases + capitals
+  for (const s of [-1, 1]) {
+    const px = cx + s * (halfW + postW * 0.5);
+    addBox(parent, postW, height, depth, px, height * 0.5, zPlane, mats.bronze, true);
+    addBox(parent, postW * 1.45, 0.18 * frameScale, depth * 1.45, px, 0.09 * frameScale, zPlane, mats.warmStone, true);
+    addBox(parent, postW * 1.35, 0.14 * frameScale, depth * 1.35, px, height - 0.07 * frameScale, zPlane, trim, true);
+  }
+  // Lintel beam + cornice crown
+  const span = (halfW + postW) * 2;
+  addBox(parent, span + 0.16 * frameScale, 0.24 * frameScale, depth * 1.15, cx, height + 0.12 * frameScale, zPlane, mats.bronze, true);
+  addBox(parent, span + 0.34 * frameScale, 0.10 * frameScale, depth * 1.35, cx, height + 0.28 * frameScale, zPlane, trim, true);
+  // Threshold inlay strip on ground
+  addBox(parent, halfW * 2, 0.03, 0.20 * frameScale, cx, 0.015, zPlane, trim, false);
+}
+
+/** Hovering circular bronze or silver portal hoop torus + engraved ground plinth. */
+export function addHoveringHoop(
+  parent: THREE.Object3D,
+  center: [number, number, number],
+  radius: number,
+  rimWidth: number,
+  metalMat: THREE.Material,
+  mats: SurgeryMaterials,
+): void {
+  const torus = new THREE.Mesh(
+    new THREE.TorusGeometry(radius + rimWidth * 0.45, rimWidth * 0.65, 16, 48),
+    metalMat,
+  );
+  torus.position.set(center[0], center[1], center[2]);
+  torus.castShadow = true;
+  parent.add(torus);
+
+  // Thin outer halo collar
+  const outerRing = new THREE.Mesh(
+    new THREE.TorusGeometry(radius + rimWidth * 0.95, rimWidth * 0.18, 10, 48),
+    mats.bronze,
+  );
+  outerRing.position.set(center[0], center[1], center[2]);
+  parent.add(outerRing);
+
+  // Ground stone threshold under the hovering hoop
+  addBox(parent, radius * 2.2, 0.05, 0.55, center[0], 0.025, center[2], mats.warmStone, false);
+}
+
+/** Engraved stone & metallic floor ring beneath a floating spherical anomaly. */
+function addSphereRingPedestal(
+  parent: THREE.Object3D,
+  x: number,
+  z: number,
+  radius: number,
+  accentMat: THREE.Material,
+  mats: SurgeryMaterials,
+): void {
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius + 0.28, radius + 0.36, 0.06, 36),
+    mats.warmStone,
+  );
+  base.position.set(x, 0.03, z);
+  base.receiveShadow = true;
+  parent.add(base);
+
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(radius + 0.12, 0.045, 10, 48),
+    accentMat,
+  );
+  ring.rotation.x = Math.PI * 0.5;
+  ring.position.set(x, 0.075, z);
+  parent.add(ring);
+}
+
+/** Carved limestone & bronze museum specimen plaque lectern facing South (+Z). */
+function addSpecimenPlaque(
+  parent: THREE.Object3D,
+  x: number,
+  z: number,
+  plaqueMat: THREE.Material,
+  mats: SurgeryMaterials,
+): void {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+
+  // Carved limestone pedestal base & shaft
+  addBox(g, 1.38, 0.14, 0.44, 0, 0.07, 0, mats.warmStone, true);
+  addBox(g, 1.18, 0.72, 0.28, 0, 0.50, 0, mats.limestone, true);
+  addBox(g, 1.34, 0.08, 0.38, 0, 0.89, 0, mats.bronze, true);
+
+  // Upright slightly-tilted museum tablet framed in bronze (readable from eye height!)
+  const boardGroup = new THREE.Group();
+  boardGroup.position.set(0, 1.34, 0.04);
+  boardGroup.rotation.x = -0.14;
+
+  // Backing bronze housing
+  addBox(boardGroup, 1.40, 0.88, 0.07, 0, 0, -0.035, mats.bronze, true);
+  // Front high-res crisp canvas plaque face (facing +Z)
+  const face = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.82), plaqueMat);
+  face.position.set(0, 0, 0.005);
+  boardGroup.add(face);
+  // Rear bronze nameplate trim
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(1.32, 0.82), mats.darkSlate);
+  back.rotation.y = Math.PI;
+  back.position.set(0, 0, -0.075);
+  boardGroup.add(back);
+
+  g.add(boardGroup);
+  parent.add(g);
+}
+
+/** HELLO chiral sign arch (bold readable text + left blue crescent + right crimson star). */
+function addHelloArch(
+  parent: THREE.Object3D,
+  x: number,
+  z: number,
+  facingAngleY: number,
+  mats: SurgeryMaterials,
+): void {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = facingAngleY;
+
+  for (const s of [-1, 1]) {
+    addBox(g, 0.34, 3.8, 0.34, s * 1.85, 1.9, 0, mats.limestone, true);
+    addBox(g, 0.48, 0.22, 0.48, s * 1.85, 0.11, 0, mats.warmStone, true);
+    addBox(g, 0.44, 0.16, 0.44, s * 1.85, 3.85, 0, mats.bronze, true);
+  }
+  addBox(g, 4.3, 0.24, 0.42, 0, 4.02, 0, mats.warmStone, true);
+  // Board backing
+  addBox(g, 3.44, 1.72, 0.16, 0, 2.96, 0, mats.bronze, true);
+  // Front HELLO face
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(3.32, 1.62), mats.helloSign);
+  front.position.set(0, 2.96, 0.09);
+  g.add(front);
+  // Back HELLO face (so visible from behind too!)
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(3.32, 1.62), mats.helloSign);
+  back.rotation.y = Math.PI;
+  back.position.set(0, 2.96, -0.09);
+  g.add(back);
+
+  parent.add(g);
+}
+
+/** Asymmetric landmark set for Sheet 0 (Tuscan), Sheet 1 (Jade Sanctuary), or Sheet 2 (Celestial Observatory). */
+function addSheetLandmarks(
+  parent: THREE.Object3D,
+  sheet: 0 | 1 | 2,
+  westPos: [number, number],
+  eastPos: [number, number],
+  nwPos: [number, number],
+  nePos: [number, number],
+  mats: SurgeryMaterials,
+): void {
+  const [wx, wz] = westPos;
+  const [ex, ez] = eastPos;
+  const [nwx, nwz] = nwPos;
+  const [nex, nez] = nePos;
+
+  if (sheet === 0) {
+    // West: Terracotta Clock Tower with readable asymmetric clock dials (3 red / 9 blue) & WEST banner
+    const ct = new THREE.Group();
+    ct.position.set(wx, 0, wz);
+    addBox(ct, 3.1, 0.6, 3.1, 0, 0.3, 0, mats.warmStone, true);
+    addBox(ct, 2.6, 8.2, 2.6, 0, 4.7, 0, mats.terracotta, true);
+    addBox(ct, 2.95, 0.36, 2.95, 0, 8.95, 0, mats.warmStone, true);
+    addCyl(ct, 0.08, 1.85, 2.8, 4, 0, 10.5, 0, mats.bronze, true);
+    // Clock dials facing East (+X), South (+Z), North (-Z)
+    const dE = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), mats.clockDial);
+    dE.rotation.y = Math.PI * 0.5;
+    dE.position.set(1.32, 6.9, 0);
+    ct.add(dE);
+    const dS = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), mats.clockDial);
+    dS.position.set(0, 6.9, 1.32);
+    ct.add(dS);
+    const dN = new THREE.Mesh(new THREE.PlaneGeometry(1.9, 1.9), mats.clockDial);
+    dN.rotation.y = Math.PI;
+    dN.position.set(0, 6.9, -1.32);
+    ct.add(dN);
+    // WEST crimson banner on East face
+    const wb = new THREE.Mesh(new THREE.PlaneGeometry(1.85, 1.85), mats.westBanner);
+    wb.rotation.y = Math.PI * 0.5;
+    wb.position.set(1.32, 3.2, 0);
+    ct.add(wb);
+    parent.add(ct);
+
+    // East: Brass Armillary Sphere on limestone pedestal + EAST teal banner
+    const arm = new THREE.Group();
+    arm.position.set(ex, 0, ez);
+    addBox(arm, 2.3, 0.5, 2.3, 0, 0.25, 0, mats.warmStone, true);
+    addBox(arm, 1.75, 2.6, 1.75, 0, 1.8, 0, mats.limestone, true);
+    const eb = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), mats.eastBanner);
+    eb.rotation.y = -Math.PI * 0.5;
+    eb.position.set(-0.9, 1.85, 0);
+    arm.add(eb);
+    addCyl(arm, 0.14, 0.24, 1.3, 12, 0, 3.65, 0, mats.bronze, true);
+    const r1 = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.08, 12, 36), mats.gildedGold);
+    r1.position.set(0, 5.2, 0);
+    r1.rotation.set(0.42, 0.35, 0.2);
+    arm.add(r1);
+    const r2 = new THREE.Mesh(new THREE.TorusGeometry(1.22, 0.07, 12, 36), mats.bronze);
+    r2.position.set(0, 5.2, 0);
+    r2.rotation.set(-0.65, 1.15, 0.5);
+    arm.add(r2);
+    const r3 = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.06, 12, 32), mats.gildedGold);
+    r3.position.set(0, 5.2, 0);
+    r3.rotation.set(1.25, -0.35, 0.8);
+    arm.add(r3);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.32, 18, 14), mats.sconceGlow);
+    orb.position.set(0, 5.2, 0);
+    arm.add(orb);
+    parent.add(arm);
+
+    // NW: Cobalt Ceramic Obelisk
+    const ob = new THREE.Group();
+    ob.position.set(nwx, 0, nwz);
+    addBox(ob, 1.8, 0.7, 1.8, 0, 0.35, 0, mats.warmStone, true);
+    addCyl(ob, 0.44, 0.78, 7.6, 4, 0, 4.5, 0, mats.cobaltCeramic, true);
+    addCyl(ob, 0.02, 0.44, 0.95, 4, 0, 8.75, 0, mats.gildedGold, true);
+    parent.add(ob);
+
+    // NE: Sculpted Cedar Tree
+    addCedarTree(parent, nex, nez, 1.35, mats, false);
+  } else if (sheet === 1) {
+    // Sheet 1 (Emerald-Jade Sanctuary): radically different skyline so portals read instantly!
+    // West: Tiered Emerald-Jade Pagoda
+    const pg = new THREE.Group();
+    pg.position.set(wx, 0, wz);
+    addBox(pg, 3.2, 0.6, 3.2, 0, 0.3, 0, mats.darkSlate, true);
+    for (let tier = 0; tier < 3; tier++) {
+      const y = 0.6 + tier * 2.7;
+      const w = 2.4 - tier * 0.42;
+      addBox(pg, w, 2.2, w, 0, y + 1.1, 0, mats.jadeStone, true);
+      addCyl(pg, w * 0.42, w * 0.96, 0.65, 4, 0, y + 2.42, 0, mats.gildedGold, true);
+    }
+    const lan = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 12), mats.sconceGlow);
+    lan.position.set(0, 9.4, 0);
+    pg.add(lan);
+    parent.add(pg);
+
+    // East: Obsidian & Gold Grand Arch
+    const oa = new THREE.Group();
+    oa.position.set(ex, 0, ez);
+    addBox(oa, 0.55, 6.2, 0.55, 0, 3.1, -1.3, mats.darkSlate, true);
+    addBox(oa, 0.55, 6.2, 0.55, 0, 3.1, 1.3, mats.darkSlate, true);
+    addBox(oa, 0.75, 0.55, 3.8, 0, 6.3, 0, mats.gildedGold, true);
+    addBox(oa, 0.55, 0.32, 3.1, 0, 5.3, 0, mats.jadeStone, true);
+    const jOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), mats.gildedGold);
+    jOrb.position.set(0, 3.4, 0);
+    oa.add(jOrb);
+    parent.add(oa);
+
+    // NW: Stepped Jade Ziggurat
+    const zig = new THREE.Group();
+    zig.position.set(nwx, 0, nwz);
+    for (let i = 0; i < 4; i++) {
+      const s = 2.6 - i * 0.48;
+      addBox(zig, s, 1.3, s, 0, 0.65 + i * 1.3, 0, i % 2 === 0 ? mats.darkSlate : mats.jadeStone, true);
+    }
+    addBox(zig, 0.65, 0.8, 0.65, 0, 5.6, 0, mats.sconceGlow, false);
+    parent.add(zig);
+
+    // NE: Jade Cedar & Glowing Lantern
+    addCedarTree(parent, nex, nez, 1.35, mats, true);
+  } else {
+    // Sheet 2 (Crimson & Sapphire Celestial Observatory — revealed via S_3 Twin Hoop!)
+    // West: Sapphire Observatory Dome
+    const obs = new THREE.Group();
+    obs.position.set(wx, 0, wz);
+    addCyl(obs, 1.9, 2.1, 5.6, 18, 0, 2.8, 0, mats.indigoMarble, true);
+    const dome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.95, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      mats.cobaltCeramic,
+    );
+    dome.position.set(0, 5.6, 0);
+    obs.add(dome);
+    addBox(obs, 0.36, 2.1, 0.36, 1.2, 6.7, 0, mats.gildedGold, true);
+    const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), mats.sconceGlow);
+    star.position.set(0, 8.1, 0);
+    obs.add(star);
+    parent.add(obs);
+
+    // East: Crimson Lacquer Torii Arch
+    const tor = new THREE.Group();
+    tor.position.set(ex, 0, ez);
+    addCyl(tor, 0.28, 0.34, 6.8, 12, 0, 3.4, -1.5, mats.crimsonLacquer, true);
+    addCyl(tor, 0.28, 0.34, 6.8, 12, 0, 3.4, 1.5, mats.crimsonLacquer, true);
+    addBox(tor, 0.62, 0.48, 4.4, 0, 6.9, 0, mats.crimsonLacquer, true);
+    addBox(tor, 0.72, 0.22, 4.7, 0, 7.22, 0, mats.gildedGold, true);
+    addBox(tor, 0.42, 0.32, 3.6, 0, 5.7, 0, mats.crimsonLacquer, true);
+    parent.add(tor);
+
+    // NW: Brass Celestial Orrery Spire
+    const orr = new THREE.Group();
+    orr.position.set(nwx, 0, nwz);
+    addCyl(orr, 0.5, 0.9, 5.4, 12, 0, 2.7, 0, mats.indigoMarble, true);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.08, 12, 36), mats.gildedGold);
+    ring.position.set(0, 6.6, 0);
+    ring.rotation.x = 0.7;
+    orr.add(ring);
+    const sun = new THREE.Mesh(new THREE.SphereGeometry(0.55, 16, 14), mats.sconceGlow);
+    sun.position.set(0, 6.6, 0);
+    orr.add(sun);
+    parent.add(orr);
+
+    // NE: Crimson Spire
+    const sp = new THREE.Group();
+    sp.position.set(nex, 0, nez);
+    addBox(sp, 1.8, 1.0, 1.8, 0, 0.5, 0, mats.indigoMarble, true);
+    addCyl(sp, 0.36, 0.72, 7.2, 6, 0, 4.6, 0, mats.crimsonLacquer, true);
+    addCyl(sp, 0.04, 0.38, 1.2, 6, 0, 8.8, 0, mats.gildedGold, true);
+    parent.add(sp);
+  }
+}
+
+/** Perimeter garden wall with evenly spaced architectural columns & coping. */
+function addPerimeterColonnade(
+  parent: THREE.Object3D,
+  half: number,
+  wallH: number,
+  mats: SurgeryMaterials,
+  sheet: 0 | 1 | 2,
+): void {
+  const wallMat = sheet === 0 ? mats.limestone : sheet === 1 ? mats.darkSlate : mats.indigoMarble;
+  const trimMat = sheet === 0 ? mats.warmStone : sheet === 1 ? mats.jadeStone : mats.crimsonLacquer;
+  const len = half * 2 + 0.8;
+
+  // Low perimeter walls on all 4 sides
+  addBox(parent, len, wallH, 0.6, 0, wallH * 0.5, -half - 0.3, wallMat, false);
+  addBox(parent, len, wallH, 0.6, 0, wallH * 0.5, half + 0.3, wallMat, false);
+  addBox(parent, 0.6, wallH, len, -half - 0.3, wallH * 0.5, 0, wallMat, false);
+  addBox(parent, 0.6, wallH, len, half + 0.3, wallH * 0.5, 0, wallMat, false);
+
+  // Coping top rails
+  addBox(parent, len + 0.2, 0.16, 0.82, 0, wallH + 0.08, -half - 0.3, trimMat, false);
+  addBox(parent, len + 0.2, 0.16, 0.82, 0, wallH + 0.08, half + 0.3, trimMat, false);
+  addBox(parent, 0.82, 0.16, len + 0.2, -half - 0.3, wallH + 0.08, 0, trimMat, false);
+  addBox(parent, 0.82, 0.16, len + 0.2, half + 0.3, wallH + 0.08, 0, trimMat, false);
+
+  // Decorative colonnade piers around perimeter
+  const step = half > 20 ? 9.0 : 6.5;
+  for (let p = -half + step * 0.5; p <= half - step * 0.4; p += step) {
+    addBox(parent, 0.52, wallH + 1.5, 0.52, p, (wallH + 1.5) * 0.5, -half - 0.2, trimMat, false);
+    addBox(parent, 0.52, wallH + 1.5, 0.52, p, (wallH + 1.5) * 0.5, half + 0.2, trimMat, false);
+    addBox(parent, 0.52, wallH + 1.5, 0.52, -half - 0.2, (wallH + 1.5) * 0.5, p, trimMat, false);
+    addBox(parent, 0.52, wallH + 1.5, 0.52, half + 0.2, (wallH + 1.5) * 0.5, p, trimMat, false);
+  }
+}
+
+/**
+ * Build the 56 m x 56 m Grand Portal Arboretum park (shared across all 3 sheets!).
+ * Returns the static architectural Group plus per-sheet landmark/ground Groups
+ * so switching sheets or rendering sheet-swapping portal cameras is a single `.visible` toggle!
+ */
+export interface MultiSheetWorldGroups {
+  root: THREE.Group;
+  sheetGroups: [THREE.Group, THREE.Group, THREE.Group];
+  sharedProps: THREE.Group;
+}
+
+export function buildArboretumWorld(
+  cfg: ArboretumConfig,
+  mats: SurgeryMaterials,
+): MultiSheetWorldGroups {
+  const root = new THREE.Group();
+  const sheetGroups: [THREE.Group, THREE.Group, THREE.Group] = [
+    new THREE.Group(),
+    new THREE.Group(),
+    new THREE.Group(),
+  ];
+  const sharedProps = new THREE.Group();
+  root.add(sheetGroups[0], sheetGroups[1], sheetGroups[2], sharedProps);
+
+  const half = cfg.parkHalf;
+
+  // Build per-sheet ground paving, manicured lawn panels, perimeter colonnade, and distinct landmarks!
+  for (let s = 0 as 0 | 1 | 2; s < 3; s = (s + 1) as 0 | 1 | 2) {
+    const sg = sheetGroups[s];
+    const pavMat = s === 0 ? mats.pavingSheet0 : s === 1 ? mats.pavingSheet1 : mats.pavingSheet2;
+    const lawnMat = s === 0 ? mats.lawnSheet0 : s === 1 ? mats.lawnSheet1 : mats.lawnSheet2;
+
+    // Main stone park ground plane
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(half * 2 + 2, half * 2 + 2), pavMat);
+    ground.rotation.x = -Math.PI * 0.5;
+    ground.receiveShadow = true;
+    sg.add(ground);
+
+    // Four manicured botanical garden lawn quadrants framing the promenades & specimens
+    const lawns: [number, number, number, number][] = [
+      [-15.5, 14.5, 11.5, 9.0],  // SW garden lawn
+      [15.5, 14.5, 11.5, 9.0],   // SE garden lawn
+      [-16.5, -14.5, 11.5, 9.5], // NW garden lawn
+      [16.5, -14.5, 11.5, 9.5],  // NE garden lawn
+    ];
+    for (const [lx, lz, lw, ld] of lawns) {
+      const lawn = new THREE.Mesh(new THREE.PlaneGeometry(lw, ld), lawnMat);
+      lawn.rotation.x = -Math.PI * 0.5;
+      lawn.position.set(lx, 0.012, lz);
+      lawn.receiveShadow = true;
+      sg.add(lawn);
+      // Low carved stone garden curb around each lawn
+      const curbMat = s === 0 ? mats.warmStone : s === 1 ? mats.jadeStone : mats.indigoMarble;
+      addBox(sg, lw + 0.3, 0.12, 0.18, lx, 0.06, lz - ld * 0.5, curbMat);
+      addBox(sg, lw + 0.3, 0.12, 0.18, lx, 0.06, lz + ld * 0.5, curbMat);
+      addBox(sg, 0.18, 0.12, ld, lx - lw * 0.5, 0.06, lz, curbMat);
+      addBox(sg, 0.18, 0.12, ld, lx + lw * 0.5, 0.06, lz, curbMat);
+    }
+
+    // Perimeter garden colonnade
+    addPerimeterColonnade(sg, half, 2.4, mats, s);
+
+    // Distinct per-sheet skyline landmarks matching ARBORETUM_OBSTACLES
+    addSheetLandmarks(
+      sg,
+      s,
+      [-23.0, -2.0],
+      [23.0, 1.9],
+      [-12.0, -22.0],
+      [12.0, -22.0],
+      mats,
+    );
+
+    // Botanical cedar topiaries framing the outer corners
+    const isJade = s === 1;
+    addCedarTree(sg, -20.5, 18.5, 1.05, mats, isJade);
+    addCedarTree(sg, 20.5, 18.5, 1.05, mats, isJade);
+    addCedarTree(sg, -20.5, -18.5, 1.1, mats, isJade);
+    addCedarTree(sg, 20.5, -18.5, 1.1, mats, isJade);
+    addCedarTree(sg, -9.8, 18.0, 0.82, mats, isJade);
+    addCedarTree(sg, 9.8, 18.0, 0.82, mats, isJade);
+  }
+
+  // ── Shared Museum Architecture (visible across all sheets) ──
+
+  // Grand Arrival Compass Rose medallion at (0, 0.018, 13.5)
+  const compass = new THREE.Mesh(new THREE.CircleGeometry(2.35, 40), mats.compassRose);
+  compass.rotation.x = -Math.PI * 0.5;
+  compass.position.set(0, 0.018, 13.5);
+  sharedProps.add(compass);
+
+  // Chiral HELLO sign arches at North & South promenade ends
+  addHelloArch(sharedProps, 0, -23.5, 0, mats);
+  addHelloArch(sharedProps, 0, 21.8, Math.PI, mats);
+
+  // Central Reflection Pool: x in [-2.2, 2.2], z in [-11.8, -8.6] (exact match to ARBORETUM_OBSTACLES)
+  addBox(sharedProps, 4.4, 0.34, 0.26, 0, 0.17, -8.73, mats.warmStone, true);
+  addBox(sharedProps, 4.4, 0.34, 0.26, 0, 0.17, -11.67, mats.warmStone, true);
+  addBox(sharedProps, 0.26, 0.34, 3.2, -2.07, 0.17, -10.2, mats.warmStone, true);
+  addBox(sharedProps, 0.26, 0.34, 3.2, 2.07, 0.17, -10.2, mats.warmStone, true);
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(3.9, 2.7), mats.water);
+  water.rotation.x = -Math.PI * 0.5;
+  water.position.set(0, 0.24, -10.2);
+  sharedProps.add(water);
+  // Central bronze lotus fountain sculpture
+  addCyl(sharedProps, 0.22, 0.36, 0.72, 12, 0, 0.38, -10.2, mats.bronze, true);
+  const basin = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.24, 0.22, 16), mats.gildedGold);
+  basin.position.set(0, 0.80, -10.2);
+  sharedProps.add(basin);
+
+  // 8 Carved Museum Specimen Plaques (exact match to ARBORETUM_OBSTACLES!)
+  addSpecimenPlaque(sharedProps, -2.70, 11.40, mats.plaques.welcome, mats);
+  addSpecimenPlaque(sharedProps, -2.55, 8.40, mats.plaques.ring, mats);
+  addSpecimenPlaque(sharedProps, 2.55, 8.40, mats.plaques.mirror, mats);
+  addSpecimenPlaque(sharedProps, -11.80, 3.60, mats.plaques.scale, mats);
+  addSpecimenPlaque(sharedProps, 11.80, 1.20, mats.plaques.twin, mats);
+  addSpecimenPlaque(sharedProps, -2.55, -3.00, mats.plaques.rp3, mats);
+  addSpecimenPlaque(sharedProps, 2.55, -3.00, mats.plaques.bag, mats);
+  addSpecimenPlaque(sharedProps, 0.00, -14.20, mats.plaques.wormhole, mats);
+
+  // Specimen I: SW Bronze Branched Ring
+  addHoveringHoop(sharedProps, cfg.ringCenter, cfg.ringRadius, cfg.ringRimWidth, mats.gildedGold, mats);
+
+  // Specimen II: SE Twin Flat Mirror Doorways
+  addBronzeDoorframe(sharedProps, cfg.doorCenterX, cfg.doorZA, cfg.doorHalfW, cfg.doorHeight, mats, mats.gildedGold);
+  addBronzeDoorframe(sharedProps, cfg.doorCenterX, cfg.doorZB, cfg.doorHalfW, cfg.doorHeight, mats, mats.gildedGold);
+
+  // Specimen III: West Scale-Shift Portals (Large South A & Small North B)
+  const lam = Math.max(1.25, Math.min(3.0, cfg.scaleFactor));
+  addBronzeDoorframe(sharedProps, cfg.scaleCenterX, cfg.scaleZA, cfg.scaleHalfWA, cfg.scaleHeightA, mats, mats.gildedGold);
+  addBronzeDoorframe(
+    sharedProps,
+    cfg.scaleCenterX,
+    cfg.scaleZB,
+    cfg.scaleHalfWA / lam,
+    cfg.scaleHeightA / lam,
+    mats,
+    mats.brushedSilver,
+  );
+
+  // Specimen IV: East Silver S_3 Twin Hoop
+  addHoveringHoop(sharedProps, cfg.twinCenter, cfg.twinRadius, cfg.ringRimWidth, mats.brushedSilver, mats);
+
+  // Specimens V, VI, VII: Engraved floor rings beneath the 3 floating curved spheres
+  addSphereRingPedestal(sharedProps, cfg.rp3Center[0], cfg.rp3Center[2], cfg.sphereRadius, mats.amethystTrim, mats);
+  addSphereRingPedestal(sharedProps, cfg.bagCenter[0], cfg.bagCenter[2], cfg.sphereRadius, mats.gildedGold, mats);
+  addSphereRingPedestal(sharedProps, cfg.wormholeA[0], cfg.wormholeA[2], cfg.sphereRadius, mats.cobaltCeramic, mats);
+  addSphereRingPedestal(sharedProps, cfg.wormholeB[0], cfg.wormholeB[2], cfg.sphereRadius, mats.cobaltCeramic, mats);
+
+  return { root, sheetGroups, sharedProps };
+}
+
+/**
+ * Build the 34 m x 34 m Standard Courtyard (used by Wormhole, RP^3, Bag of Gold,
+ * Branched Ring, Twin Hoops, Flat Mirror, Scale Portal, Pillar, and Saddle Pillar).
+ */
+export function buildCourtyardWorld(
+  opts: {
+    anomaly: string;
+    mats: SurgeryMaterials;
+    pavilionWalls?: boolean;
+    ringCfg?: RingConfig;
+    twinHoopsCfg?: TwinHoopsConfig;
+    flatMirrorCfg?: FlatMirrorConfig;
+    scalePortalCfg?: ScalePortalConfig;
+    pillarCfg?: PillarConfig;
+    saddlePillarCfg?: SaddlePillarConfig;
+    sphereCenters?: Array<{ pos: [number, number, number]; radius: number; accent: THREE.Material }>;
+  },
+): MultiSheetWorldGroups {
+  const { anomaly, mats } = opts;
+  const root = new THREE.Group();
+  const sheetGroups: [THREE.Group, THREE.Group, THREE.Group] = [
+    new THREE.Group(),
+    new THREE.Group(),
+    new THREE.Group(),
+  ];
+  const sharedProps = new THREE.Group();
+  root.add(sheetGroups[0], sheetGroups[1], sheetGroups[2], sharedProps);
+
+  const half = 17.0;
+  const isSaddle = anomaly === 'saddle-pillar';
+
+  for (let s = 0 as 0 | 1 | 2; s < 3; s = (s + 1) as 0 | 1 | 2) {
+    const sg = sheetGroups[s];
+    const pavMat = s === 0 ? mats.pavingSheet0 : s === 1 ? mats.pavingSheet1 : mats.pavingSheet2;
+    const ground = new THREE.Mesh(new THREE.PlaneGeometry(half * 2 + 2, half * 2 + 2), pavMat);
+    ground.rotation.x = -Math.PI * 0.5;
+    ground.receiveShadow = true;
+    sg.add(ground);
+
+    addPerimeterColonnade(sg, half, 2.3, mats, s);
+
+    if (isSaddle && s === 1) {
+      // Saddle Pillar Chart 1: Hidden 5th Jade-Gold Sanctuary Pavilion inside the extra +E wedge (around +z)!
+      const gaz = new THREE.Group();
+      gaz.position.set(0, 0, 9.2);
+      addCyl(gaz, 3.0, 3.3, 0.36, 8, 0, 0.18, 0, mats.jadeStone, true);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        addCyl(gaz, 0.18, 0.22, 4.4, 10, Math.cos(a) * 2.35, 2.55, Math.sin(a) * 2.35, mats.creamMarble, true);
+      }
+      addCyl(gaz, 2.85, 2.85, 0.28, 12, 0, 4.88, 0, mats.gildedGold, true);
+      const dome = new THREE.Mesh(
+        new THREE.SphereGeometry(2.5, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
+        mats.jadeStone,
+      );
+      dome.position.set(0, 5.02, 0);
+      gaz.add(dome);
+      const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.62, 0), mats.sconceGlow);
+      lantern.position.set(0, 2.4, 0);
+      gaz.add(lantern);
+      sg.add(gaz);
+    } else {
+      addSheetLandmarks(
+        sg,
+        s,
+        [-9.5, -2.0],
+        [9.5, 1.5],
+        [-3.8, -11.5],
+        [6.2, -10.0],
+        mats,
+      );
+    }
+  }
+
+  // Compass rose on South walkway
+  const compass = new THREE.Mesh(new THREE.CircleGeometry(2.15, 36), mats.compassRose);
+  compass.rotation.x = -Math.PI * 0.5;
+  compass.position.set(0, 0.018, 8.2);
+  sharedProps.add(compass);
+
+  // Chiral HELLO sign arches at North & South
+  addHelloArch(sharedProps, 0, -14.0, 0, mats);
+  addHelloArch(sharedProps, 0, 14.2, Math.PI, mats);
+
+  // Optional Wormhole Stone Pavilion walls
+  if (anomaly === 'wormhole' && opts.pavilionWalls) {
+    const b = PAVILION_BOUNDS;
+    const wallT = 0.45;
+    const h = b.outerMaxY;
+    // West & East side walls
+    addBox(sharedProps, wallT, h, b.outerHalfZ * 2, -b.outerHalfX, h * 0.5, 0, mats.limestone, true);
+    addBox(sharedProps, wallT, h, b.outerHalfZ * 2, b.outerHalfX, h * 0.5, 0, mats.limestone, true);
+    // Roof slab
+    addBox(sharedProps, b.outerHalfX * 2 + 0.6, 0.4, b.outerHalfZ * 2 + 0.6, 0, h + 0.2, 0, mats.warmStone, true);
+    // South & North end walls with arched doorway opening + SOUTH / NORTH lintel plaques
+    for (const s of [-1, 1]) {
+      const zEnd = s * b.outerHalfZ;
+      const sideW = b.outerHalfX - b.portalHalfX;
+      addBox(sharedProps, sideW, h, wallT, -(b.portalHalfX + sideW * 0.5), h * 0.5, zEnd, mats.limestone, true);
+      addBox(sharedProps, sideW, h, wallT, b.portalHalfX + sideW * 0.5, h * 0.5, zEnd, mats.limestone, true);
+      const lintelH = h - b.portalMaxY;
+      addBox(sharedProps, b.portalHalfX * 2, lintelH, wallT, 0, b.portalMaxY + lintelH * 0.5, zEnd, mats.limestone, true);
+
+      const lintel = new THREE.Mesh(
+        new THREE.PlaneGeometry(2.3, 0.82),
+        s > 0 ? mats.southLintel : mats.northLintel,
+      );
+      lintel.position.set(0, b.portalMaxY + lintelH * 0.52, zEnd + s * (wallT * 0.5 + 0.02));
+      if (s < 0) lintel.rotation.y = Math.PI;
+      sharedProps.add(lintel);
+    }
+  }
+
+  // Anomaly-specific central structures
+  if (anomaly === 'ring' && opts.ringCfg) {
+    addHoveringHoop(sharedProps, opts.ringCfg.center, opts.ringCfg.radius, opts.ringCfg.rimWidth, mats.gildedGold, mats);
+  }
+  if (anomaly === 'twin-hoops' && opts.twinHoopsCfg) {
+    const th = opts.twinHoopsCfg;
+    addHoveringHoop(sharedProps, th.centerA, th.radius, th.rimWidth, mats.gildedGold, mats);
+    addHoveringHoop(sharedProps, th.centerB, th.radius, th.rimWidth, mats.brushedSilver, mats);
+  }
+  if (anomaly === 'flat-mirror' && opts.flatMirrorCfg) {
+    const fm = opts.flatMirrorCfg;
+    addBronzeDoorframe(sharedProps, 0, fm.zA, fm.halfW, fm.height, mats, mats.gildedGold);
+    addBronzeDoorframe(sharedProps, 0, fm.zB, fm.halfW, fm.height, mats, mats.gildedGold);
+  }
+  if (anomaly === 'scale-portal' && opts.scalePortalCfg) {
+    const sp = opts.scalePortalCfg;
+    const lam = Math.max(1.25, Math.min(3.5, sp.scaleFactor));
+    addBronzeDoorframe(sharedProps, 0, sp.zA, sp.halfWA, sp.heightA, mats, mats.gildedGold);
+    addBronzeDoorframe(sharedProps, 0, sp.zB, sp.halfWA / lam, sp.heightA / lam, mats, mats.brushedSilver);
+  }
+  if ((anomaly === 'pillar' && opts.pillarCfg) || (anomaly === 'saddle-pillar' && opts.saddlePillarCfg)) {
+    const r = anomaly === 'pillar' ? opts.pillarCfg!.coreRadius : opts.saddlePillarCfg!.coreRadius;
+    // Tall fluted cream-marble defect column at (0, 0)
+    addCyl(sharedProps, r * 1.32, r * 1.45, 0.35, 24, 0, 0.175, 0, mats.warmStone, true);
+    addCyl(sharedProps, r, r, 7.2, 24, 0, 3.85, 0, mats.creamMarble, true);
+    addCyl(sharedProps, r * 1.32, r * 1.12, 0.42, 24, 0, 7.6, 0, mats.gildedGold, true);
+  }
+  if (opts.sphereCenters) {
+    for (const sp of opts.sphereCenters) {
+      addSphereRingPedestal(sharedProps, sp.pos[0], sp.pos[2], sp.radius, sp.accent, mats);
+    }
+  }
+
+  return { root, sheetGroups, sharedProps };
+}
+
+/**
+ * Build the 4-wall walkable Escher Quarter-Turn Atrium (10 m x 10 m x 31 m).
+ */
+export function buildQuarterTurnWorld(
+  cfg: QuarterTurnConfig,
+  mats: SurgeryMaterials,
+): THREE.Group {
+  const root = new THREE.Group();
+  const H = cfg.atriumHalf;
+  const HZ = cfg.atriumHalfZ;
+  const len = HZ * 2;
+
+  // Four distinct walkable walls with travertine border + colored central runner + stone pilasters
+  const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2f68bd, roughness: 0.36, metalness: 0.14 });
+  const wallMatsFixed = [mats.terracotta, cobaltBright, mats.jadeStone, mats.bronze];
+
+  // Warm basilica interior lights so all 4 walkable walls glow evenly
+  for (const lz of [-9, 0, 9]) {
+    const pt = new THREE.PointLight(0xfff1dc, 22, 24, 1.3);
+    pt.position.set(0, 0, lz);
+    root.add(pt);
+  }
+
+  for (let side = 0; side < 4; side++) {
+    const wg = new THREE.Group();
+    wg.rotation.z = side * (Math.PI * 0.5);
+
+    // Base walkable travertine surface at local y = -H (slight 0.08m overlap prevents corner slivers)
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(H * 2 + 0.08, len + 0.08), mats.pavingSheet0);
+    base.rotation.x = -Math.PI * 0.5;
+    base.position.set(0, -H, 0);
+    base.receiveShadow = true;
+    wg.add(base);
+
+    // Distinct color-coded central runner carpet along Z
+    const runner = new THREE.Mesh(new THREE.PlaneGeometry(3.2, len - 1.2), wallMatsFixed[side]);
+    runner.rotation.x = -Math.PI * 0.5;
+    runner.position.set(0, -H + 0.015, 0);
+    wg.add(runner);
+
+    // Periodic architectural ribs & warm sconce lights along this wall
+    for (let z = -12; z <= 12; z += 6) {
+      if (Math.abs(z - cfg.zSouth) < 1.2 || Math.abs(z - cfg.zNorth) < 1.2) continue;
+      addBox(wg, 0.35, 0.25, 0.35, -H + 0.4, -H + 0.125, z, mats.warmStone);
+      addBox(wg, 0.35, 0.25, 0.35, H - 0.4, -H + 0.125, z, mats.warmStone);
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), mats.sconceGlow);
+      glow.position.set(-H + 0.65, -H + 0.42, z);
+      wg.add(glow);
+    }
+
+    // Two square bronze doorframes on this wall at z = +3.5 and z = -3.5
+    const ds = cfg.doorSize;
+    const hw = ds * 0.5;
+    for (const zPlane of [cfg.zSouth, cfg.zNorth]) {
+      const df = new THREE.Group();
+      df.position.set(0, -H, 0);
+      addBronzeDoorframe(df, 0, zPlane, hw, ds, mats, mats.gildedGold);
+      wg.add(df);
+    }
+
+    root.add(wg);
+  }
+
+  // Luminous stained-glass rose window end walls at z = ±HZ
+  for (const s of [-1, 1]) {
+    const endWall = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), mats.limestone);
+    endWall.position.set(0, 0, s * HZ);
+    if (s > 0) endWall.rotation.y = Math.PI;
+    root.add(endWall);
+
+    const rose = new THREE.Mesh(new THREE.CircleGeometry(3.2, 32), s < 0 ? mats.compassRose : mats.clockDial);
+    rose.position.set(0, 0, s * (HZ - 0.04));
+    if (s > 0) rose.rotation.y = Math.PI;
+    root.add(rose);
+
+    const hello = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.5), mats.helloSign);
+    hello.position.set(0, -H + 1.8, s * (HZ - 0.06));
+    if (s > 0) hello.rotation.y = Math.PI;
+    root.add(hello);
+  }
+
+  return root;
+}
+
+/**
+ * Build the Screw Dislocation multi-story circular cloister (5 stacked stories
+ * centered around `centerStory` with open central light-well & balustrades).
+ */
+export function buildScrewCloisterWorld(
+  cfg: ScrewConfig,
+  centerStory: number,
+  mats: SurgeryMaterials,
+): { root: THREE.Group; extraTextures: THREE.Texture[]; extraMaterials: THREE.Material[] } {
+  const root = new THREE.Group();
+  const extraTextures: THREE.Texture[] = [];
+  const extraMaterials: THREE.Material[] = [];
+
+  const H = cfg.burgersH;
+  const storyColors = ['#a8471e', '#1f7a5c', '#24589c', '#7b3aa8', '#b26d14'];
+  const storyMats = [mats.terracotta, mats.jadeStone, mats.cobaltCeramic, mats.amethystTrim, mats.gildedGold];
+
+  // Continuous central fluted marble column spanning all stories
+  const totalH = H * 7;
+  addCyl(root, cfg.coreRadius, cfg.coreRadius, totalH, 24, 0, centerStory * H, 0, mats.creamMarble, true);
+
+  for (let d = -2; d <= 2; d++) {
+    const st = centerStory + d;
+    const floorY = st * H;
+    const colorIdx = ((st % 5) + 5) % 5;
+    const accentMat = storyMats[colorIdx];
+
+    // Ring floor slab (between wellRadius and outerRadius)
+    const ringGeo = new THREE.RingGeometry(cfg.wellRadius, cfg.outerRadius, 48);
+    const floorMesh = new THREE.Mesh(ringGeo, mats.pavingSheet0);
+    floorMesh.rotation.x = -Math.PI * 0.5;
+    floorMesh.position.y = floorY;
+    floorMesh.receiveShadow = true;
+    root.add(floorMesh);
+
+    // Underside ceiling slab so looking up from lower stories looks solid
+    const ceilMesh = new THREE.Mesh(ringGeo.clone(), mats.warmStone);
+    ceilMesh.rotation.x = Math.PI * 0.5;
+    ceilMesh.position.y = floorY - 0.22;
+    root.add(ceilMesh);
+
+    // Colored floor border band around the open light-well
+    const trimRing = new THREE.Mesh(
+      new THREE.RingGeometry(cfg.wellRadius, cfg.wellRadius + 0.36, 48),
+      accentMat,
+    );
+    trimRing.rotation.x = -Math.PI * 0.5;
+    trimRing.position.y = floorY + 0.015;
+    root.add(trimRing);
+
+    // Carved marble balustrade rail around the open circular light-well (allows looking straight down!)
+    const rail = new THREE.Mesh(
+      new THREE.TorusGeometry(cfg.wellRadius + 0.08, 0.075, 10, 48),
+      mats.creamMarble,
+    );
+    rail.rotation.x = Math.PI * 0.5;
+    rail.position.y = floorY + 0.96;
+    root.add(rail);
+
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      addCyl(
+        root,
+        0.05,
+        0.06,
+        0.94,
+        8,
+        Math.cos(a) * (cfg.wellRadius + 0.08),
+        floorY + 0.47,
+        Math.sin(a) * (cfg.wellRadius + 0.08),
+        mats.warmStone,
+      );
+    }
+
+    // Outer colonnade pillars + glowing sconces
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      const px = Math.cos(a) * (cfg.outerRadius - 0.2);
+      const pz = Math.sin(a) * (cfg.outerRadius - 0.2);
+      addCyl(root, 0.26, 0.30, H, 12, px, floorY + H * 0.5, pz, mats.limestone, true);
+      if (i % 2 === 0) {
+        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mats.sconceGlow);
+        sc.position.set(Math.cos(a) * (cfg.outerRadius - 0.55), floorY + 2.2, Math.sin(a) * (cfg.outerRadius - 0.55));
+        root.add(sc);
+      }
+    }
+
+    // Readable LEVEL badge facing inward on East, South, and West arches
+    const badgeTex = makeLevelBadgeTexture(st, storyColors[colorIdx]);
+    const badgeMat = new THREE.MeshStandardMaterial({ map: badgeTex, roughness: 0.45, metalness: 0.05 });
+    extraTextures.push(badgeTex);
+    extraMaterials.push(badgeMat);
+    for (const ang of [0, Math.PI * 0.5, -Math.PI * 0.5]) {
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.85), badgeMat);
+      const rSign = cfg.outerRadius - 0.65;
+      sign.position.set(Math.sin(ang) * rSign, floorY + 2.35, Math.cos(ang) * rSign);
+      sign.rotation.y = ang + Math.PI;
+      root.add(sign);
+    }
+  }
+
+  return { root, extraTextures, extraMaterials };
+}
+
+/**
+ * Build the real 3D 12-Pillar Vaulted Golden Rotunda for the Wheeler Bag of Gold!
+ * Centered at (0, 0, 0) where camera eye-level sits at y = 0 (floor at y = -1.56).
+ * Rendered both for the Bag's CubeCamera (viewed from outside the 3 m orb) AND directly
+ * when the walker steps inside the Bag of Gold!
+ */
+export function buildBagInteriorScene(
+  co: BagProfileCoeffs,
+  mats: SurgeryMaterials,
+): THREE.Scene {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x28211b);
+
+  const hemi = new THREE.HemisphereLight(0xfff0d4, 0x5c432a, 1.35);
+  scene.add(hemi);
+  const oculusLight = new THREE.PointLight(0xffe7b8, 38, 30, 1.2);
+  oculusLight.position.set(0, 6.8, 0);
+  scene.add(oculusLight);
+  const warmFill = new THREE.PointLight(0xffb454, 18, 26, 1.3);
+  warmFill.position.set(0, 1.2, 0);
+  scene.add(warmFill);
+
+  const floorY = -1.56;
+  // Scale the physical rotunda dramatically with bellyR (default ~6.2 m colonnade radius = 12.4 m hall!)
+  const hallR = Math.max(5.0, co.bellyR * 1.68);
+  const domeH = hallR * 1.18;
+
+  // Grand circular marble floor + inlaid compass & gold rings
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(hallR + 4.0, 48), mats.pavingSheet0);
+  floor.rotation.x = -Math.PI * 0.5;
+  floor.position.y = floorY;
+  scene.add(floor);
+
+  const compass = new THREE.Mesh(new THREE.CircleGeometry(2.2, 36), mats.compassRose);
+  compass.rotation.x = -Math.PI * 0.5;
+  compass.position.y = floorY + 0.015;
+  scene.add(compass);
+
+  for (const rFrac of [0.55, 0.96]) {
+    const inlay = new THREE.Mesh(
+      new THREE.RingGeometry(hallR * rFrac - 0.14, hallR * rFrac + 0.14, 48),
+      mats.gildedGold,
+    );
+    inlay.rotation.x = -Math.PI * 0.5;
+    inlay.position.y = floorY + 0.018;
+    scene.add(inlay);
+  }
+
+  // 12 tall fluted cream-marble & gold columns offset by HALF A BAY (15 deg)
+  // so straight North/South/East/West sightlines open cleanly through grand colonnade bays!
+  const colH = domeH * 0.62;
+  for (let i = 0; i < 12; i++) {
+    const a = ((i + 0.5) / 12) * Math.PI * 2;
+    const cx = Math.cos(a) * hallR;
+    const cz = Math.sin(a) * hallR;
+    addCyl(scene, 0.44, 0.50, 0.42, 16, cx, floorY + 0.21, cz, mats.warmStone);
+    addCyl(scene, 0.30, 0.34, colH, 16, cx, floorY + 0.42 + colH * 0.5, cz, mats.creamMarble);
+    addCyl(scene, 0.46, 0.34, 0.36, 16, cx, floorY + 0.42 + colH + 0.18, cz, mats.gildedGold);
+
+    // Warm glowing amber sconce torch on each column
+    const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), mats.sconceGlow);
+    sconce.position.set(Math.cos(a) * (hallR - 0.56), 0.75, Math.sin(a) * (hallR - 0.56));
+    scene.add(sconce);
+
+    // Rich jewel-toned ceramic alcove arches between columns behind the colonnade
+    const midA = (i / 12) * Math.PI * 2;
+    const alcoveMat = i % 2 === 0 ? mats.cobaltCeramic : mats.jadeStone;
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.1, colH * 0.72), alcoveMat);
+    const pr = hallR + 1.85;
+    panel.position.set(Math.cos(midA) * pr, floorY + colH * 0.44, Math.sin(midA) * pr);
+    panel.lookAt(0, floorY + colH * 0.44, 0);
+    scene.add(panel);
+  }
+
+  // Circular entablature ring + coffered vaulted rotunda dome with bright sunlit oculus!
+  const corniceY = floorY + 0.42 + colH + 0.36;
+  const entab = new THREE.Mesh(new THREE.TorusGeometry(hallR, 0.42, 12, 48), mats.gildedGold);
+  entab.rotation.x = Math.PI * 0.5;
+  entab.position.y = corniceY;
+  scene.add(entab);
+
+  // Outer drum wall behind the colonnade (with cobalt/jade ceramic panels)
+  const drum = new THREE.Mesh(
+    new THREE.CylinderGeometry(hallR + 2.2, hallR + 2.2, colH + 1.2, 36, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0x3b3026, roughness: 0.72, metalness: 0.08, side: THREE.BackSide }),
+  );
+  drum.position.y = floorY + (colH + 1.2) * 0.5;
+  scene.add(drum);
+
+  // Vaulted dome hemisphere (BackSide so visible from inside, leaving top oculus open!)
+  const domeMat = new THREE.MeshStandardMaterial({
+    color: 0xd8c5a0,
+    roughness: 0.65,
+    metalness: 0.12,
+    side: THREE.BackSide,
+  });
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(hallR + 0.3, 32, 16, 0, Math.PI * 2, 0.34, Math.PI * 0.5 - 0.34),
+    domeMat,
+  );
+  dome.position.y = corniceY;
+  scene.add(dome);
+
+  // Bright azure sunlit oculus cap at the apex of the dome
+  const oculusMat = new THREE.MeshBasicMaterial({ color: 0x9fd0ff, side: THREE.DoubleSide });
+  const oculus = new THREE.Mesh(new THREE.CircleGeometry((hallR + 0.3) * Math.sin(0.36), 32), oculusMat);
+  oculus.rotation.x = Math.PI * 0.5;
+  oculus.position.y = corniceY + (hallR + 0.3) * Math.cos(0.35);
+  scene.add(oculus);
+
+  const oculusRim = new THREE.Mesh(
+    new THREE.TorusGeometry((hallR + 0.3) * Math.sin(0.35), 0.16, 10, 36),
+    mats.gildedGold,
+  );
+  oculusRim.rotation.x = Math.PI * 0.5;
+  oculusRim.position.y = corniceY + (hallR + 0.3) * Math.cos(0.35);
+  scene.add(oculusRim);
+
+  // Center suspended gilded celestial astrolabe right above ell = 0 (at y = +2.35 so sightlines stay wide open!)
+  const astro = new THREE.Group();
+  astro.position.set(0, 2.35, 0);
+  const ar1 = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.06, 12, 36), mats.gildedGold);
+  ar1.rotation.set(0.5, 0.2, 0.3);
+  astro.add(ar1);
+  const ar2 = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.05, 12, 32), mats.bronze);
+  ar2.rotation.set(-0.7, 0.9, 0.4);
+  astro.add(ar2);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), mats.sconceGlow);
+  astro.add(core);
+  scene.add(astro);
+
+  return scene;
+}
+
+/**
+ * Build the real 3D constricting curved Ellis-throat chamber for walking inside
+ * a Mirror Wormhole or RP^3 Antipodal Sphere (`ell in [-L, +L]`).
+ * Uses `THREE.LatheGeometry` built directly from `evalThroatRadius(co, ell).r`!
+ */
+export function buildThroatInteriorScene(
+  co: ThroatProfileCoeffs,
+  isRP3: boolean,
+  mats: SurgeryMaterials,
+): {
+  scene: THREE.Scene;
+  farPortalMat: THREE.MeshBasicMaterial;
+  nearPortalMat: THREE.MeshBasicMaterial;
+} {
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(isRP3 ? 0x1a1328 : 0x161c28);
+
+  const hemi = new THREE.HemisphereLight(0xf2e4cc, 0x3b2f26, 1.25);
+  scene.add(hemi);
+  const waistLight = new THREE.PointLight(isRP3 ? 0xc298ff : 0xffd078, 16, 16, 1.2);
+  waistLight.position.set(0, 0.4, 0);
+  scene.add(waistLight);
+
+  const L = co.halfLength;
+  // Build LatheGeometry profile along Y, then rotate onto Z axis (`z = -ell`)
+  const samples = 44;
+  const pts: THREE.Vector2[] = [];
+  for (let i = 0; i <= samples; i++) {
+    const t = i / samples;
+    const ell = -L + 2 * L * t;
+    const rPhys = evalThroatRadius(co, ell).r;
+    // Clamp minimum render radius gently to 0.26m so camera near-plane never clips the throat wall
+    const r = Math.max(0.26, rPhys);
+    pts.push(new THREE.Vector2(r, -ell));
+  }
+  const tunnelGeo = new THREE.LatheGeometry(pts, 36);
+  // Textured ashlar masonry tunnel so physical squeeze & depth read dramatically!
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: mats.limestone.map,
+    color: isRP3 ? 0x9b7cc4 : 0xd8c6a8,
+    roughness: 0.72,
+    metalness: 0.12,
+    side: THREE.DoubleSide,
+  });
+  const tunnel = new THREE.Mesh(tunnelGeo, wallMat);
+  tunnel.rotation.x = Math.PI * 0.5;
+  scene.add(tunnel);
+
+  // Longitudinal bronze ribs tracing the curved constriction profile from Mouth A to Mouth B
+  for (let k = 0; k < 8; k++) {
+    const phi = (k / 8) * Math.PI * 2;
+    const curvePts: THREE.Vector3[] = [];
+    for (let i = 0; i <= 24; i++) {
+      const ell = -L + (2 * L * i) / 24;
+      const r = Math.max(0.24, evalThroatRadius(co, ell).r) - 0.025;
+      curvePts.push(new THREE.Vector3(Math.cos(phi) * r, Math.sin(phi) * r, -ell));
+    }
+    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts), 24, 0.024, 6, false);
+    scene.add(new THREE.Mesh(tubeGeo, isRP3 ? mats.amethystTrim : mats.bronze));
+  }
+
+  // Bronze distance ribs along the constricting throat + luminous Gilded Waist Ring at ell = 0!
+  const ribCount = 11;
+  for (let i = 0; i < ribCount; i++) {
+    const frac = -0.90 + (1.80 * i) / (ribCount - 1);
+    const ell = frac * L;
+    const r = Math.max(0.24, evalThroatRadius(co, ell).r) - 0.02;
+    const isWaist = Math.abs(frac) < 0.05;
+    const rib = new THREE.Mesh(
+      new THREE.TorusGeometry(r, isWaist ? 0.065 : 0.035, 10, 40),
+      isWaist ? mats.gildedGold : (isRP3 ? mats.amethystTrim : mats.bronze),
+    );
+    rib.position.z = -ell;
+    scene.add(rib);
+
+    if (i % 2 === 1) {
+      for (const s of [-1, 1]) {
+        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), mats.sconceGlow);
+        sc.position.set(s * (r - 0.08), 0.14, -ell);
+        scene.add(sc);
+      }
+    }
+  }
+
+  // Luminous portal end-caps at ell = +L (z = -L, ahead) and ell = -L (z = +L, behind)
+  // Rendered with live cubemap shaders supplied by portalRenderer so you see the exterior world right through the tunnel!
+  const capR = Math.max(0.5, co.rOut * 0.99);
+  const farPortalMat = new THREE.MeshBasicMaterial({
+    color: isRP3 ? 0xd8c6ff : 0xdbeeff,
+    side: THREE.DoubleSide,
+  });
+  const farCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), farPortalMat);
+  farCap.position.z = -L;
+  farCap.name = 'throat-far-cap';
+  scene.add(farCap);
+
+  const nearPortalMat = new THREE.MeshBasicMaterial({
+    color: 0xf4ead8,
+    side: THREE.DoubleSide,
+  });
+  const nearCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), nearPortalMat);
+  nearCap.position.z = L;
+  nearCap.name = 'throat-near-cap';
+  scene.add(nearCap);
+
+  return { scene, farPortalMat, nearPortalMat };
+}

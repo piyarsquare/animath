@@ -30,6 +30,13 @@ import {
   traceWorldRayFan,
 } from '../math/rayFan';
 import { LocalSurgeryWorld } from '../math/worldEngine';
+import {
+  MIRROR_BLIT_FS,
+  PORTAL_WINDOW_FS,
+  SKY_DOME_FS,
+  SPHERE_PORTAL_FS,
+  THROAT_CAP_FS,
+} from '../scene/portalShaders';
 
 describe('LocalSurgery throat metric C^2 compact support', () => {
   it('matches flat Euclidean R^3 with C^2 smoothness at ell = ±L across waist radii and lengths', () => {
@@ -988,5 +995,21 @@ describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
     const fan = traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 19, 0.58);
     expect(fan.length).toBe(19);
     expect(fan.some((r) => r.outcome !== 'miss')).toBe(true);
+  });
+
+  it('keeps every custom LocalSurgery GLSL shader compact and FXC-safe (no loops, no inout structs)', () => {
+    const shaders: Array<[string, string]> = [
+      ['SKY_DOME_FS', SKY_DOME_FS],
+      ['PORTAL_WINDOW_FS', PORTAL_WINDOW_FS],
+      ['SPHERE_PORTAL_FS', SPHERE_PORTAL_FS],
+      ['MIRROR_BLIT_FS', MIRROR_BLIT_FS],
+      ['THROAT_CAP_FS', THROAT_CAP_FS],
+    ];
+    for (const [name, src] of shaders) {
+      const lines = src.trim().split('\n').length;
+      expect(lines, `${name} line count`).toBeLessThan(95);
+      expect(src, `${name} must contain zero loops`).not.toMatch(/\b(for|while)\s*\(/);
+      expect(src, `${name} must contain zero inout params`).not.toMatch(/\binout\b/);
+    }
   });
 });

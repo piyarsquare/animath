@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import * as THREE from 'three';
 import Workspace from '../../chrome/workspace/Workspace';
 import type { ActionDef, LayoutDef, SectionDef, ViewDef } from '../../chrome/workspace/types';
 import { usePhone } from '../../chrome/usePhone';
@@ -23,16 +22,8 @@ import { rp3ConfigForMode } from './math/rp3Anomaly';
 import type { PillarMode } from './math/pillarAnomaly';
 import { ARBORETUM_WAYPOINTS, type ArboretumSpecimenId } from './math/arboretumAnomaly';
 import { traceWorldRayFan, type TracedFanRay } from './math/rayFan';
-import { createSignAtlasTexture } from './textures';
-import {
-  GEODESIC_VS,
-  SURGERY_LOOKS,
-  createGeodesicUniforms,
-  getGeodesicFragmentShader,
-  shaderModeForAnomaly,
-  type GeodesicShaderMode,
-  type SurgeryLookId,
-} from './shaders/geodesicShader';
+import { SURGERY_LOOKS, type SurgeryLookId } from './scene/looks';
+import { LocalSurgeryRenderer } from './scene/portalRenderer';
 import DiagnosticView from './DiagnosticView';
 import explainerText from './EXPLAINER.md?raw';
 import './LocalSurgery.css';
@@ -70,11 +61,6 @@ const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
 ];
 
 const VALID_ANOMALIES = new Set<string>(ANOMALY_OPTIONS.map((o) => o.value));
-
-function lensMmToTanHalfFov(mm: number, aspect: number): number {
-  const portraitBoost = aspect < 0.85 ? 1.0 + (0.85 - aspect) * 0.52 : 1.0;
-  return (12 / Math.max(16, Math.min(85, mm))) * portraitBoost;
-}
 
 export default function LocalSurgery() {
   const pk = (f: string) => `local-surgery:${f}`;
@@ -382,53 +368,25 @@ export default function LocalSurgery() {
   useEffect(() => {
     if (!mountEl) return;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-    renderer.setClearColor(0x000000, 1);
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
-    mountEl.appendChild(renderer.domElement);
-
-    const atlas = createSignAtlasTexture();
-    const uniforms = createGeodesicUniforms(atlas);
-    const matCache = new Map<GeodesicShaderMode, THREE.ShaderMaterial>();
-    const getMatForMode = (mode: GeodesicShaderMode): THREE.ShaderMaterial => {
-      let cached = matCache.get(mode);
-      if (!cached) {
-        cached = new THREE.ShaderMaterial({
-          vertexShader: GEODESIC_VS,
-          fragmentShader: getGeodesicFragmentShader(mode),
-          uniforms,
-          depthTest: false,
-          depthWrite: false,
-        });
-        matCache.set(mode, cached);
-      }
-      return cached;
-    };
-    let activeMode: GeodesicShaderMode = shaderModeForAnomaly(worldRef.current!.anomalyKind);
-    const quadGeo = new THREE.PlaneGeometry(2, 2);
-    const quad = new THREE.Mesh(quadGeo, getMatForMode(activeMode));
-    const scene = new THREE.Scene();
-    scene.add(quad);
-    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const engine = new LocalSurgeryRenderer(mountEl);
 
     let lastDpr = -1;
-    let cssW = Math.max(1, mountEl.clientWidth);
-    let cssH = Math.max(1, mountEl.clientHeight);
+    let lastW = 0;
+    let lastH = 0;
+    let lastQ: 0 | 1 | 2 | 3 = qualityRef.current;
 
     const syncSize = () => {
       const w = mountEl.clientWidth;
       const h = mountEl.clientHeight;
       if (w < 2 || h < 2) return;
-      cssW = w;
-      cssH = h;
-      const targetDpr = Math.min(window.devicePixelRatio || 1, DPR_CAPS[qualityRef.current]);
-      if (Math.abs(targetDpr - lastDpr) > 0.01 || renderer.domElement.width !== Math.round(w * targetDpr)) {
+      const q = qualityRef.current;
+      const targetDpr = Math.min(window.devicePixelRatio || 1, DPR_CAPS[q]);
+      if (Math.abs(targetDpr - lastDpr) > 0.01 || w !== lastW || h !== lastH || q !== lastQ) {
         lastDpr = targetDpr;
-        renderer.setPixelRatio(targetDpr);
-        renderer.setSize(w, h, false);
-        uniforms.uResolution.value.set(w * targetDpr, h * targetDpr);
+        lastW = w;
+        lastH = h;
+        lastQ = q;
+        engine.resize(w, h, targetDpr, q);
         dirtyRef.current = true;
       }
     };
@@ -483,169 +441,8 @@ export default function LocalSurgery() {
       }
       dirtyRef.current = false;
 
-      const basis = world.cameraBasis();
-      const state = world.getState();
-      const kind = state.anomalyKind;
-      const nextMode = shaderModeForAnomaly(kind);
-      if (nextMode !== activeMode) {
-        activeMode = nextMode;
-        quad.material = getMatForMode(activeMode);
-      }
-      const look = SURGERY_LOOKS[lookRef.current];
-
-      uniforms.uTanHalfFov.value = lensMmToTanHalfFov(lensRef.current, cssW / Math.max(1, cssH));
-      uniforms.uQuality.value = qualityRef.current;
-
-      uniforms.uInThroat.value = basis.inThroat ? 1 : 0;
-      uniforms.uThroatMode.value = state.chart.kind === 'throat'
-        ? (state.chart.anomalyId.includes('bag') ? 1.0 : state.chart.anomalyId.includes('wormhole') ? 2.0 : 0.0)
-        : 0.0;
-      uniforms.uCamPos.value.set(basis.pos[0], basis.pos[1], basis.pos[2]);
-      uniforms.uCamRight.value.set(basis.extRight[0], basis.extRight[1], basis.extRight[2]);
-      uniforms.uCamUp.value.set(basis.extUp[0], basis.extUp[1], basis.extUp[2]);
-      uniforms.uCamFwd.value.set(basis.extFwd[0], basis.extFwd[1], basis.extFwd[2]);
-
-      uniforms.uCamEll.value = basis.ell;
-      uniforms.uCamU.value.set(basis.u[0], basis.u[1], basis.u[2]);
-      uniforms.uThRightEll.value = basis.thRightEll;
-      uniforms.uThRightPerp.value.set(basis.thRightPerp[0], basis.thRightPerp[1], basis.thRightPerp[2]);
-      uniforms.uThUpEll.value = basis.thUpEll;
-      uniforms.uThUpPerp.value.set(basis.thUpPerp[0], basis.thUpPerp[1], basis.thUpPerp[2]);
-      uniforms.uThFwdEll.value = basis.thFwdEll;
-      uniforms.uThFwdPerp.value.set(basis.thFwdPerp[0], basis.thFwdPerp[1], basis.thFwdPerp[2]);
-
-      uniforms.uPavilionWalls.value = 0.0;
-      uniforms.uCamSheet.value = 0.0;
-
-      if (kind === 'wormhole') {
-        const wh = world.wormhole;
-        const co = wh.coeffs;
-        const cfg = wh.config;
-        const gSign = wh.gluingSign;
-        uniforms.uAnomalyKind.value = 0.0;
-        uniforms.uMouthA.value.set(cfg.mouthACenter[0], cfg.mouthACenter[1], cfg.mouthACenter[2]);
-        uniforms.uMouthB.value.set(cfg.mouthBCenter[0], cfg.mouthBCenter[1], cfg.mouthBCenter[2]);
-        uniforms.uROut.value = co.rOut;
-        uniforms.uRMin.value = co.rMin;
-        uniforms.uHalfL.value = co.halfLength;
-        uniforms.uPolyABC.value.set(co.a, co.b, co.c);
-        uniforms.uGluing.value.set(gSign[0], gSign[1], gSign[2]);
-        uniforms.uPavilionWalls.value = cfg.pavilionWalls ? 1.0 : 0.0;
-        uniforms.uAperture.value = cfg.corridorAperture;
-      } else if (kind === 'rp3') {
-        const rp3 = world.rp3;
-        const co = rp3.coeffs;
-        const c = rp3.config.center;
-        uniforms.uAnomalyKind.value = 1.0;
-        uniforms.uMouthA.value.set(c[0], c[1], c[2]);
-        uniforms.uMouthB.value.set(c[0], c[1], c[2]);
-        uniforms.uROut.value = co.rOut;
-        uniforms.uRMin.value = co.rMin;
-        uniforms.uHalfL.value = co.halfLength;
-        uniforms.uPolyABC.value.set(co.a, co.b, co.c);
-        uniforms.uGluing.value.set(-1, -1, -1);
-      } else if (kind === 'bag') {
-        const bag = world.bag;
-        const co = bag.coeffs;
-        const c = bag.config.center;
-        uniforms.uAnomalyKind.value = 2.0;
-        uniforms.uMouthA.value.set(c[0], c[1], c[2]);
-        uniforms.uMouthB.value.set(c[0], c[1], c[2]);
-        uniforms.uROut.value = co.rOut;
-        uniforms.uRMin.value = co.rNeck;
-        uniforms.uBagParams.value.set(co.bellyR, co.rNeck, co.ell1, co.lCap);
-        uniforms.uBagParams2.value.set(co.ell2, co.lOut, co.lTotal, co.dR);
-      } else if (kind === 'pillar') {
-        const pil = world.pillar;
-        uniforms.uAnomalyKind.value = pil.mode === 'branch' ? 3.0 : 4.0;
-        uniforms.uPillarCore.value = pil.coreRadius;
-        uniforms.uDeficitRad.value = (pil.deficitDeg * Math.PI) / 180;
-        uniforms.uCamSheet.value = state.sheet;
-      } else if (kind === 'ring') {
-        const rg = world.ring;
-        uniforms.uAnomalyKind.value = 5.0;
-        uniforms.uRingParams.value.set(rg.radius, rg.rimWidth, rg.center[1]);
-        uniforms.uCamSheet.value = state.sheet;
-      } else if (kind === 'screw') {
-        const sc = world.screw;
-        uniforms.uAnomalyKind.value = 6.0;
-        uniforms.uPillarCore.value = sc.coreRadius;
-        uniforms.uScrewH.value = sc.burgersH;
-      } else if (kind === 'scale-portal') {
-        const sp = world.scalePortal;
-        const lam = Math.max(1.25, Math.min(3.5, sp.scaleFactor));
-        uniforms.uAnomalyKind.value = 7.0;
-        uniforms.uDoorA.value.set(sp.zA, sp.halfWA, sp.heightA);
-        uniforms.uDoorB.value.set(sp.zB, sp.halfWA / lam, sp.heightA / lam);
-        uniforms.uDoorScale.value = lam;
-        uniforms.uDoorMirror.value = 1.0;
-      } else if (kind === 'flat-mirror') {
-        const fm = world.flatMirror;
-        uniforms.uAnomalyKind.value = 8.0;
-        uniforms.uDoorA.value.set(fm.zA, fm.halfW, fm.height);
-        uniforms.uDoorB.value.set(fm.zB, fm.halfW, fm.height);
-        uniforms.uDoorScale.value = 1.0;
-        uniforms.uDoorMirror.value = fm.gluing === 'non-orientable' ? -1.0 : 1.0;
-      } else if (kind === 'twin-hoops') {
-        const th = world.twinHoops;
-        uniforms.uAnomalyKind.value = 9.0;
-        uniforms.uRingParams.value.set(th.radius, th.rimWidth, th.centerA[1]);
-        uniforms.uCamSheet.value = state.sheet;
-      } else if (kind === 'saddle-pillar') {
-        const sp = world.saddlePillar;
-        uniforms.uAnomalyKind.value = 10.0;
-        uniforms.uPillarCore.value = sp.coreRadius;
-        uniforms.uDeficitRad.value = (sp.excessDeg * Math.PI) / 180;
-        uniforms.uCamSheet.value = state.sheet;
-      } else if (kind === 'quarter-turn') {
-        uniforms.uAnomalyKind.value = 11.0;
-      } else {
-        // Portal Arboretum (12): SW Hoop + SE Mirror Doorway + NW RP^3 Sphere + NE Bag of Gold!
-        const arb = world.arboretum;
-        const rpCo = world.arbRp3.coeffs;
-        const bgCo = world.arbBag.coeffs;
-        uniforms.uAnomalyKind.value = 12.0;
-        uniforms.uMouthA.value.set(arb.rp3Center[0], arb.rp3Center[1], arb.rp3Center[2]);
-        uniforms.uMouthB.value.set(arb.bagCenter[0], arb.bagCenter[1], arb.bagCenter[2]);
-        uniforms.uROut.value = arb.sphereRadius;
-        uniforms.uRMin.value = rpCo.rMin;
-        uniforms.uHalfL.value = rpCo.halfLength;
-        uniforms.uPolyABC.value.set(rpCo.a, rpCo.b, rpCo.c);
-        uniforms.uGluing.value.set(-1, -1, -1);
-        uniforms.uBagParams.value.set(bgCo.bellyR, bgCo.rNeck, bgCo.ell1, bgCo.lCap);
-        uniforms.uBagParams2.value.set(bgCo.ell2, bgCo.lOut, bgCo.lTotal, bgCo.dR);
-        uniforms.uRingParams.value.set(arb.ringRadius, arb.ringRimWidth, arb.ringCenter[1]);
-        uniforms.uDoorA.value.set(arb.doorZA, arb.doorHalfW, arb.doorHeight);
-        uniforms.uDoorB.value.set(arb.doorZB, arb.doorHalfW, arb.doorHeight);
-        uniforms.uDoorScale.value = 1.0;
-        uniforms.uDoorMirror.value = -1.0;
-        uniforms.uCamSheet.value = state.sheet;
-      }
-
-      uniforms.uShowCritRing.value = showCritRingRef.current ? 1 : 0;
-
-      uniforms.uSunDir.value.set(look.sunDir[0], look.sunDir[1], look.sunDir[2]).normalize();
-      uniforms.uSunCol.value.set(look.sunCol[0], look.sunCol[1], look.sunCol[2]);
-      uniforms.uSkyZenith.value.set(look.skyZenith[0], look.skyZenith[1], look.skyZenith[2]);
-      uniforms.uSkyHorizon.value.set(look.skyHorizon[0], look.skyHorizon[1], look.skyHorizon[2]);
-      uniforms.uAmbientCol.value.set(look.ambientCol[0], look.ambientCol[1], look.ambientCol[2]);
-      uniforms.uSconceGain.value = look.sconceGain;
-      uniforms.uExposure.value = look.exposure;
-
-      const markers = state.markers;
-      uniforms.uMarkerCount.value = markers.length;
-      for (let i = 0; i < markers.length && i < 8; i++) {
-        const m = markers[i];
-        uniforms.uMarkerPos.value[i].set(m.pos[0], m.pos[1], m.pos[2]);
-        uniforms.uMarkerFwd.value[i].set(m.fwd[0], m.fwd[1], m.fwd[2]);
-        uniforms.uMarkerRight.value[i].set(m.right[0], m.right[1], m.right[2]);
-        uniforms.uMarkerUp.value[i].set(m.up[0], m.up[1], m.up[2]);
-        uniforms.uMarkerSheet.value[i] = m.sheet;
-        uniforms.uMarkerScale.value[i] = m.scale;
-      }
-
       const drawT0 = performance.now();
-      renderer.render(scene, camera);
+      engine.render(world, lookRef.current, lensRef.current, showCritRingRef.current);
       const drawMs = performance.now() - drawT0;
 
       if (renderedAnyFrame && qualitySettingRef.current === 'auto' && moving) {
@@ -679,6 +476,7 @@ export default function LocalSurgery() {
         diagAcc += dt;
         if (diagAcc >= 0.12) {
           diagAcc = 0;
+          const basis = world.cameraBasis();
           setDiag(world.diagnostic());
           setRayFan(basis.inThroat ? [] : traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 13, 0.44));
         }
@@ -691,14 +489,7 @@ export default function LocalSurgery() {
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
-      quadGeo.dispose();
-      for (const m of matCache.values()) m.dispose();
-      matCache.clear();
-      atlas.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === mountEl) {
-        mountEl.removeChild(renderer.domElement);
-      }
+      engine.dispose();
     };
   }, [mountEl]);
 
@@ -1103,7 +894,7 @@ export default function LocalSurgery() {
         onChange={(v) => setQualitySetting(v === 'auto' ? 'auto' : (Number(v) as 0 | 1 | 2 | 3))}
       />
       <Note>
-        Active tier: <strong>{QUALITY_LABELS[resolvedQuality]}</strong> (exact geodesic ray-tracing).
+        Active tier: <strong>{QUALITY_LABELS[resolvedQuality]}</strong> (Three.js 3D meshes &amp; live portal cameras).
       </Note>
     </>
   );
