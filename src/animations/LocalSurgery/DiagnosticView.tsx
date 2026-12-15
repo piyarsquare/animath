@@ -82,9 +82,10 @@ export default function DiagnosticView({
   showRayFan,
   onToggleRayFan,
 }: DiagnosticViewProps) {
-  const mapX = (x: number) => 110 + (x / (COURTYARD_HALF + 1)) * 96;
-  const mapZ = (z: number) => 110 + (z / (COURTYARD_HALF + 1)) * 96;
-  const mapR = (r: number) => (r / (COURTYARD_HALF + 1)) * 96;
+  const mapBound = anomalyKind === 'arboretum' ? arboretumConfig.parkHalf + 1.4 : COURTYARD_HALF + 1;
+  const mapX = (x: number) => 110 + (x / mapBound) * 96;
+  const mapZ = (z: number) => 110 + (z / mapBound) * 96;
+  const mapR = (r: number) => (r / mapBound) * 96;
 
   const isCosmic = anomalyKind === 'pillar' && pillarConfig.mode === 'cosmic-string';
   const isBranch = anomalyKind === 'pillar' && pillarConfig.mode === 'branch';
@@ -102,7 +103,8 @@ export default function DiagnosticView({
     if (anomalyKind === 'arboretum') {
       if (pt.handedness < 0) return '#e85a8f';
       if (pt.inverted) return '#b56ae8';
-      return pt.sheet === 1 ? '#18a885' : '#4ca3e8';
+      if (pt.scale < 0.85 || pt.scale > 1.15) return '#e0861c';
+      return SHEET_COLORS[pt.sheet] ?? '#4ca3e8';
     }
     if (hasSheets || isSaddle) return pt.sheet === 1 ? '#18a885' : '#4ca3e8';
     if (anomalyKind === 'screw') return storyHex(pt.story);
@@ -143,14 +145,21 @@ export default function DiagnosticView({
   let badgeText: string;
   let badgeClass: string;
   if (anomalyKind === 'arboretum') {
-    diagTitle = 'Portal Arboretum (4 Specimens)';
+    diagTitle = 'Grand Portal Arboretum (7 Specimens)';
     const tags: string[] = [];
     if (snapshot.sheet === 1) tags.push('S2');
-    if (snapshot.inverted) tags.push('INV');
+    if (snapshot.sheet === 2) tags.push('S3');
     if (snapshot.handedness < 0) tags.push('MIR');
-    if (snapshot.activeThroatKind === 'bag') tags.push('BAG');
+    if (snapshot.inverted) tags.push('INV');
+    if (Math.abs(snapshot.walkerScale - 1.0) > 0.05) tags.push(`${snapshot.walkerScale.toFixed(2)}×`);
+    if (snapshot.activeThroatKind !== 'none') tags.push(snapshot.activeThroatKind.toUpperCase());
     badgeText = tags.length > 0 ? tags.join(' + ') : 'FLAT S1 (det +1)';
-    badgeClass = snapshot.handedness < 0 ? 'is-mirrored' : snapshot.inverted ? 'is-inverted' : snapshot.sheet === 1 ? 'is-sheet2' : 'is-original';
+    badgeClass = snapshot.handedness < 0 ? 'is-mirrored'
+      : snapshot.inverted ? 'is-inverted'
+      : snapshot.sheet === 2 ? 'is-sheet3'
+      : snapshot.sheet === 1 ? 'is-sheet2'
+      : Math.abs(snapshot.walkerScale - 1.0) > 0.05 ? 'is-bag'
+      : 'is-original';
   } else if (anomalyKind === 'wormhole') {
     diagTitle = gluing === 'non-orientable' ? 'ℝ³ # (S² ×̃ S¹)' : 'ℝ³ # (S² × S¹)';
     const isMirrored = snapshot.handedness < 0;
@@ -316,6 +325,14 @@ export default function DiagnosticView({
               stroke="currentColor"
               strokeOpacity="0.34"
             />
+          ) : anomalyKind === 'arboretum' ? (
+            <g>
+              <rect x="10" y="10" width="200" height="200" rx="6" fill={snapshot.sheet === 2 ? 'rgba(170,90,78,0.12)' : snapshot.sheet === 1 ? 'rgba(24,148,118,0.12)' : 'rgba(72,130,58,0.12)'} stroke="currentColor" strokeOpacity="0.26" />
+              {/* Stone grand avenues & reflection pool */}
+              <rect x={mapX(-2.3)} y={mapZ(-24.5)} width={mapR(4.6)} height={mapR(49.0)} fill="rgba(180,165,140,0.22)" />
+              <rect x={mapX(-22.0)} y={mapZ(-2.5)} width={mapR(44.0)} height={mapR(3.8)} fill="rgba(180,165,140,0.22)" />
+              <rect x={mapX(-2.15)} y={mapZ(-11.65)} width={mapR(4.3)} height={mapR(2.9)} fill="#2e67b2" fillOpacity="0.48" rx="1.5" />
+            </g>
           ) : (
             <rect x="10" y="10" width="200" height="200" rx="6" fill="rgba(128,128,128,0.08)" stroke="currentColor" strokeOpacity="0.22" />
           )}
@@ -347,7 +364,13 @@ export default function DiagnosticView({
           )}
 
           {/* Landmarks */}
-          {anomalyKind === 'screw' ? (
+          {anomalyKind === 'arboretum' ? (
+            <>
+              <rect x={mapX(-24.8)} y={mapZ(-3.8)} width={mapR(3.6)} height={mapR(3.6)} fill={snapshot.sheet === 2 ? '#2663c2' : snapshot.sheet === 1 ? '#18a885' : '#b8543c'} fillOpacity="0.65" rx="1.5" />
+              <rect x={mapX(21.7)} y={mapZ(0.6)} width={mapR(2.6)} height={mapR(2.6)} fill={snapshot.sheet === 2 ? '#a82a36' : snapshot.sheet === 1 ? '#2e3545' : '#c49a3a'} fillOpacity="0.72" rx="1.5" />
+              <rect x={mapX(-2.25)} y={mapZ(-24.65)} width={mapR(4.5)} height={mapR(0.8)} fill={snapshot.sheet === 2 ? '#a82a36' : snapshot.sheet === 1 ? '#18a885' : '#9e3c28'} fillOpacity="0.82" />
+            </>
+          ) : anomalyKind === 'screw' ? (
             <>
               <rect x={mapX(-17.0)} y={mapZ(-2.0)} width={mapR(3.2)} height={mapR(4.0)} fill="#b8543c" fillOpacity="0.65" rx="2" />
               <circle cx={mapX(14.8)} cy={mapZ(1.5)} r={mapR(0.8)} fill="#c49a3a" fillOpacity="0.8" />
@@ -402,19 +425,31 @@ export default function DiagnosticView({
           {/* Surgery geometry overlays */}
           {anomalyKind === 'arboretum' && (
             <g>
-              {/* SW Branched Ring */}
-              <line x1={mapX(arboretumConfig.ringCenter[0] - arboretumConfig.ringRadius)} y1={mapZ(arboretumConfig.ringCenter[2])} x2={mapX(arboretumConfig.ringCenter[0] + arboretumConfig.ringRadius)} y2={mapZ(arboretumConfig.ringCenter[2])} stroke="#18a885" strokeWidth="3" strokeLinecap="round" />
-              <text x={mapX(arboretumConfig.ringCenter[0])} y={mapZ(arboretumConfig.ringCenter[2]) + 11} textAnchor="middle" className="ls-svg-dim">Hoop</text>
-              {/* SE Mirror Doorways A & B */}
-              <line x1={mapX(arboretumConfig.doorCenterX - arboretumConfig.doorHalfW)} y1={mapZ(arboretumConfig.doorZA)} x2={mapX(arboretumConfig.doorCenterX + arboretumConfig.doorHalfW)} y2={mapZ(arboretumConfig.doorZA)} stroke="#e85a8f" strokeWidth="2.8" strokeLinecap="round" />
-              <line x1={mapX(arboretumConfig.doorCenterX - arboretumConfig.doorHalfW)} y1={mapZ(arboretumConfig.doorZB)} x2={mapX(arboretumConfig.doorCenterX + arboretumConfig.doorHalfW)} y2={mapZ(arboretumConfig.doorZB)} stroke="#e85a8f" strokeWidth="2.8" strokeLinecap="round" />
-              <text x={mapX(arboretumConfig.doorCenterX)} y={mapZ(arboretumConfig.doorZA) + 11} textAnchor="middle" className="ls-svg-dim">Mirror</text>
-              {/* NW RP^3 Sphere */}
-              <circle cx={mapX(arboretumConfig.rp3Center[0])} cy={mapZ(arboretumConfig.rp3Center[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(181,106,232,0.18)" stroke="#b56ae8" strokeWidth="1.5" />
-              <text x={mapX(arboretumConfig.rp3Center[0])} y={mapZ(arboretumConfig.rp3Center[2]) + 3} textAnchor="middle" className="ls-svg-dim">ℝP³</text>
-              {/* NE Bag of Gold Sphere */}
-              <circle cx={mapX(arboretumConfig.bagCenter[0])} cy={mapZ(arboretumConfig.bagCenter[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(216,152,62,0.20)" stroke="#d8983e" strokeWidth="1.5" />
-              <text x={mapX(arboretumConfig.bagCenter[0])} y={mapZ(arboretumConfig.bagCenter[2]) + 3} textAnchor="middle" className="ls-svg-dim">Bag</text>
+              {/* I. SW Branched Ring */}
+              <line x1={mapX(arboretumConfig.ringCenter[0] - arboretumConfig.ringRadius)} y1={mapZ(arboretumConfig.ringCenter[2])} x2={mapX(arboretumConfig.ringCenter[0] + arboretumConfig.ringRadius)} y2={mapZ(arboretumConfig.ringCenter[2])} stroke="#18a885" strokeWidth="2.8" strokeLinecap="round" />
+              <text x={mapX(arboretumConfig.ringCenter[0])} y={mapZ(arboretumConfig.ringCenter[2]) + 10} textAnchor="middle" className="ls-svg-dim">I</text>
+              {/* II. SE Mirror Doorways A & B */}
+              <line x1={mapX(arboretumConfig.doorCenterX - arboretumConfig.doorHalfW)} y1={mapZ(arboretumConfig.doorZA)} x2={mapX(arboretumConfig.doorCenterX + arboretumConfig.doorHalfW)} y2={mapZ(arboretumConfig.doorZA)} stroke="#e85a8f" strokeWidth="2.5" strokeLinecap="round" />
+              <line x1={mapX(arboretumConfig.doorCenterX - arboretumConfig.doorHalfW)} y1={mapZ(arboretumConfig.doorZB)} x2={mapX(arboretumConfig.doorCenterX + arboretumConfig.doorHalfW)} y2={mapZ(arboretumConfig.doorZB)} stroke="#e85a8f" strokeWidth="2.5" strokeLinecap="round" />
+              <text x={mapX(arboretumConfig.doorCenterX)} y={mapZ(arboretumConfig.doorZA) + 10} textAnchor="middle" className="ls-svg-dim">II</text>
+              {/* III. West Scale-Shift Portal */}
+              <line x1={mapX(arboretumConfig.scaleCenterX - arboretumConfig.scaleHalfWA)} y1={mapZ(arboretumConfig.scaleZA)} x2={mapX(arboretumConfig.scaleCenterX + arboretumConfig.scaleHalfWA)} y2={mapZ(arboretumConfig.scaleZA)} stroke="#d88534" strokeWidth="2.8" strokeLinecap="round" />
+              <line x1={mapX(arboretumConfig.scaleCenterX - arboretumConfig.scaleHalfWA / arboretumConfig.scaleFactor)} y1={mapZ(arboretumConfig.scaleZB)} x2={mapX(arboretumConfig.scaleCenterX + arboretumConfig.scaleHalfWA / arboretumConfig.scaleFactor)} y2={mapZ(arboretumConfig.scaleZB)} stroke="#4492da" strokeWidth="2.2" strokeLinecap="round" />
+              <text x={mapX(arboretumConfig.scaleCenterX)} y={mapZ(arboretumConfig.scaleZA) + 10} textAnchor="middle" className="ls-svg-dim">III</text>
+              {/* IV. East Silver S_3 Twin Hoop */}
+              <line x1={mapX(arboretumConfig.twinCenter[0] - arboretumConfig.twinRadius)} y1={mapZ(arboretumConfig.twinCenter[2])} x2={mapX(arboretumConfig.twinCenter[0] + arboretumConfig.twinRadius)} y2={mapZ(arboretumConfig.twinCenter[2])} stroke="#c83a48" strokeWidth="2.8" strokeLinecap="round" />
+              <text x={mapX(arboretumConfig.twinCenter[0])} y={mapZ(arboretumConfig.twinCenter[2]) + 10} textAnchor="middle" className="ls-svg-dim">IV</text>
+              {/* V. NW RP^3 Sphere */}
+              <circle cx={mapX(arboretumConfig.rp3Center[0])} cy={mapZ(arboretumConfig.rp3Center[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(181,106,232,0.20)" stroke="#b56ae8" strokeWidth="1.4" />
+              <text x={mapX(arboretumConfig.rp3Center[0])} y={mapZ(arboretumConfig.rp3Center[2]) + 3} textAnchor="middle" className="ls-svg-dim">V</text>
+              {/* VI. NE Bag of Gold Sphere */}
+              <circle cx={mapX(arboretumConfig.bagCenter[0])} cy={mapZ(arboretumConfig.bagCenter[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(216,152,62,0.22)" stroke="#d8983e" strokeWidth="1.4" />
+              <text x={mapX(arboretumConfig.bagCenter[0])} y={mapZ(arboretumConfig.bagCenter[2]) + 3} textAnchor="middle" className="ls-svg-dim">VI</text>
+              {/* VII. North Twin-Mouth Mirror Wormhole */}
+              <line x1={mapX(arboretumConfig.wormholeA[0])} y1={mapZ(arboretumConfig.wormholeA[2])} x2={mapX(arboretumConfig.wormholeB[0])} y2={mapZ(arboretumConfig.wormholeB[2])} stroke="#2c6eb8" strokeOpacity="0.45" strokeWidth="1.1" strokeDasharray="2.5 2" />
+              <circle cx={mapX(arboretumConfig.wormholeA[0])} cy={mapZ(arboretumConfig.wormholeA[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(44,110,184,0.20)" stroke="#2c6eb8" strokeWidth="1.4" />
+              <circle cx={mapX(arboretumConfig.wormholeB[0])} cy={mapZ(arboretumConfig.wormholeB[2])} r={mapR(arboretumConfig.sphereRadius)} fill="rgba(44,110,184,0.20)" stroke="#2c6eb8" strokeWidth="1.4" />
+              <text x={mapX(0)} y={mapZ(arboretumConfig.wormholeA[2]) - 7} textAnchor="middle" className="ls-svg-dim">VII</text>
             </g>
           )}
 
@@ -739,19 +774,19 @@ export default function DiagnosticView({
           <>
             <div className="ls-stat">
               <span className="ls-stat-k">Sheet · Handedness</span>
-              <span className="ls-stat-v">S{snapshot.sheet + 1} · det {snapshot.handedness > 0 ? '+1' : '−1'}</span>
+              <span className="ls-stat-v">S{snapshot.sheet + 1}/3 · det {snapshot.handedness > 0 ? '+1' : '−1'}</span>
             </div>
             <div className="ls-stat">
-              <span className="ls-stat-k">Orientation</span>
-              <span className="ls-stat-v">{snapshot.inverted ? 'Upside down 180°' : 'Upright'}</span>
+              <span className="ls-stat-k">Orientation · Scale</span>
+              <span className="ls-stat-v">{snapshot.inverted ? '180° Inv' : 'Upright'} · {snapshot.walkerScale.toFixed(2)}×</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Active chart</span>
-              <span className="ls-stat-v">{snapshot.activeThroatKind === 'none' ? 'Flat ℝ³ Grounds' : `Inside ${snapshot.activeThroatKind.toUpperCase()}`}</span>
+              <span className="ls-stat-v">{snapshot.activeThroatKind === 'none' ? '56m ℝ³ Park' : `Inside ${snapshot.activeThroatKind.toUpperCase()}`}</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Specimens live</span>
-              <span className="ls-stat-v">Hoop · Mirror · ℝP³ · Bag</span>
+              <span className="ls-stat-v">7 (I–VII + Plaques)</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Crossings</span>

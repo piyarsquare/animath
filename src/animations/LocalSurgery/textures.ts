@@ -1,18 +1,14 @@
 /**
- * Crisp 2D CanvasTexture atlas (1024x512, 4x2 grid of 256x256 tiles) for all
- * readable chiral signs, clock face, compass rose, and F-markers in the
- * Local Surgery courtyard.
+ * Crisp 2D CanvasTexture atlas (1024x1024, 4x4 grid of 256x256 tiles) for all
+ * readable chiral signs, clock face, compass rose, F-markers, and Portal
+ * Arboretum museum specimen plaques.
  *
- * Tile layout (col in 0..3, row 0 = TOP half of canvas / v in [0.5, 1.0],
- * row 1 = BOTTOM half of canvas / v in [0.0, 0.5] with Three.js flipY = true):
- *   (0, 0): HELLO porcelain enamel sign (with crescent left, star right)
- *   (1, 0): SOUTH carved pavilion lintel plaque
- *   (2, 0): NORTH carved pavilion lintel plaque
- *   (3, 0): Analog clock face (12-3-6-9, hands at 10:10 — instantly chiral!)
- *   (0, 1): WEST terracotta courtyard banner
- *   (1, 1): EAST emerald glazed plaque
- *   (2, 1): Courtyard stone compass rose (N, E, S, W)
- *   (3, 1): Chiral F-marker face (cyan left, magenta right, bold F + arrow)
+ * Tile layout (col in 0..3, row 0 = TOP strip of canvas / v in [0.75, 1.0],
+ * row 3 = BOTTOM strip / v in [0.0, 0.25] with Three.js flipY = true):
+ *   Row 0: (0,0) HELLO   | (1,0) SOUTH     | (2,0) NORTH     | (3,0) Analog Clock
+ *   Row 1: (0,1) WEST    | (1,1) EAST      | (2,1) Compass   | (3,1) Marker F
+ *   Row 2: (0,2) I Ring  | (1,2) II Mirror | (2,2) III Scale | (3,2) IV Twin Hoop S3
+ *   Row 3: (0,3) V RP3   | (1,3) VI Bag    | (2,3) VII Worm. | (3,3) Arboretum Welcome
  */
 
 import * as THREE from 'three';
@@ -298,24 +294,111 @@ function drawTileMarkerF(ctx: CanvasRenderingContext2D, ox: number, oy: number, 
   ctx.fill();
 }
 
+function drawTileSpecimenPlaque(
+  ctx: CanvasRenderingContext2D,
+  ox: number,
+  oy: number,
+  S: number,
+  numeral: string,
+  title: string,
+  line1: string,
+  line2: string,
+  accent: string,
+): void {
+  // Mapped onto a ~1.6:1 museum plaque (1.44m x 0.90m), so pre-condense text horizontally ~0.68x
+  drawBevelFrame(ctx, ox, oy, S, S, '#f7f1e3', '#3b2e22', '#b98b3e');
+
+  // Top color-coded specimen header ribbon
+  ctx.fillStyle = accent;
+  ctx.fillRect(ox + 22, oy + 22, S - 44, 46);
+
+  ctx.save();
+  ctx.translate(ox + S * 0.5, oy + 45);
+  ctx.scale(0.72, 1.0);
+  ctx.fillStyle = '#fbf7ee';
+  ctx.font = 'bold 28px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(numeral, 0, 0);
+  ctx.restore();
+
+  // Main specimen title (generous breathing margins inside the gold frame)
+  ctx.save();
+  ctx.translate(ox + S * 0.5, oy + 108);
+  ctx.scale(0.56, 1.0);
+  ctx.fillStyle = '#241b13';
+  ctx.font = 'bold 38px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(title, 0, 0);
+  ctx.restore();
+
+  // Thin gilt divider
+  ctx.fillStyle = '#b98b3e';
+  ctx.fillRect(ox + 34, oy + 136, S - 68, 3);
+
+  // Two crisp botanical-museum descriptor lines
+  ctx.save();
+  ctx.translate(ox + S * 0.5, oy + 166);
+  ctx.scale(0.68, 1.0);
+  ctx.fillStyle = '#523b24';
+  ctx.font = 'bold 26px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(line1, 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(ox + S * 0.5, oy + 200);
+  ctx.scale(0.68, 1.0);
+  ctx.fillStyle = accent;
+  ctx.font = 'bold 23px Georgia, "Times New Roman", serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(line2, 0, 0);
+  ctx.restore();
+
+  // Small chiral corner arrow (bottom-right) so mirror reflection is immediately obvious!
+  ctx.fillStyle = '#8b6832';
+  ctx.fillRect(ox + 36, oy + 224, S - 92, 4);
+  ctx.beginPath();
+  ctx.moveTo(ox + S - 58, oy + 217);
+  ctx.lineTo(ox + S - 36, oy + 226);
+  ctx.lineTo(ox + S - 58, oy + 235);
+  ctx.closePath();
+  ctx.fill();
+}
+
 export function createSignAtlasTexture(): THREE.CanvasTexture {
   const S = 256;
   const canvas = document.createElement('canvas');
   canvas.width = S * 4;
-  canvas.height = S * 2;
+  canvas.height = S * 4;
   const ctx = canvas.getContext('2d')!;
 
-  // Top row (y = 0..256 in canvas -> v = 0.5..1.0 in WebGL with flipY = true)
-  drawTileHello(ctx, 0 * S, 0, S);
-  drawTileLintel(ctx, 1 * S, 0, S, 'SOUTH', '#a4432a');
-  drawTileLintel(ctx, 2 * S, 0, S, 'NORTH', '#29578c');
-  drawTileClock(ctx, 3 * S, 0, S);
+  // Row 0 (y = 0..256 in canvas -> v = 0.75..1.00 in WebGL with flipY = true)
+  drawTileHello(ctx, 0 * S, 0 * S, S);
+  drawTileLintel(ctx, 1 * S, 0 * S, S, 'SOUTH', '#a4432a');
+  drawTileLintel(ctx, 2 * S, 0 * S, S, 'NORTH', '#29578c');
+  drawTileClock(ctx, 3 * S, 0 * S, S);
 
-  // Bottom row (y = 256..512 in canvas -> v = 0.0..0.5 in WebGL with flipY = true)
-  drawTileBanner(ctx, 0 * S, S, S, 'WEST', '#8f3024', '#f7edd9', '#e2b25c');
-  drawTileBanner(ctx, 1 * S, S, S, 'EAST', '#1e5b4c', '#f5ebd6', '#d8a646');
-  drawTileCompass(ctx, 2 * S, S, S);
-  drawTileMarkerF(ctx, 3 * S, S, S);
+  // Row 1 (y = 256..512 -> v = 0.50..0.75)
+  drawTileBanner(ctx, 0 * S, 1 * S, S, 'WEST', '#8f3024', '#f7edd9', '#e2b25c');
+  drawTileBanner(ctx, 1 * S, 1 * S, S, 'EAST', '#1e5b4c', '#f5ebd6', '#d8a646');
+  drawTileCompass(ctx, 2 * S, 1 * S, S);
+  drawTileMarkerF(ctx, 3 * S, 1 * S, S);
+
+  // Row 2 (y = 512..768 -> v = 0.25..0.50): Arboretum Specimen Plaques I - IV
+  drawTileSpecimenPlaque(ctx, 0 * S, 2 * S, S, 'SPECIMEN I', 'BRANCHED RING', 'Sheet 1 <-> Sheet 2', 'Zero Lensing · Step In', '#1f7a5c');
+  drawTileSpecimenPlaque(ctx, 1 * S, 2 * S, S, 'SPECIMEN II', 'MIRROR DOOR', 'Handedness det -1', 'Zero Lensing · Twin Frame', '#a8471e');
+  drawTileSpecimenPlaque(ctx, 2 * S, 2 * S, S, 'SPECIMEN III', 'SCALE PORTAL', 'Sim(3) · 2x <-> 0.5x', 'Shrink West · Grow Back', '#b26d14');
+  drawTileSpecimenPlaque(ctx, 3 * S, 2 * S, S, 'SPECIMEN IV', 'TWIN HOOP S3', 'Sheet 2 <-> Sheet 3', 'Pass I First · AB != BA', '#9b2434');
+
+  // Row 3 (y = 768..1024 -> v = 0.00..0.25): Arboretum Specimen Plaques V - VII + Welcome
+  drawTileSpecimenPlaque(ctx, 0 * S, 3 * S, S, 'SPECIMEN V', 'RP3 SPHERE', 'Antipodal · 180° Roll', 'Upside Down · det +1', '#6e36a8');
+  drawTileSpecimenPlaque(ctx, 1 * S, 3 * S, S, 'SPECIMEN VI', 'BAG OF GOLD', '71x Bigger Inside', 'Walk Into the Rotunda', '#1c7864');
+  drawTileSpecimenPlaque(ctx, 2 * S, 3 * S, S, 'SPECIMEN VII', 'WORMHOLE', 'Curved Throat · det -1', 'Twin Spheres · Lensed', '#24589c');
+  drawTileSpecimenPlaque(ctx, 3 * S, 3 * S, S, 'ARBORETUM', '7 PORTALS', 'Walk & Stack Effects', 'I-II S · III-IV W/E · V-VII N', '#52381d');
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

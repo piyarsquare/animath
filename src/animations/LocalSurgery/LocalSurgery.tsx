@@ -21,6 +21,7 @@ import {
 } from './math/wormholeAnomaly';
 import { rp3ConfigForMode } from './math/rp3Anomaly';
 import type { PillarMode } from './math/pillarAnomaly';
+import { ARBORETUM_WAYPOINTS, type ArboretumSpecimenId } from './math/arboretumAnomaly';
 import { traceWorldRayFan, type TracedFanRay } from './math/rayFan';
 import { createSignAtlasTexture } from './textures';
 import {
@@ -52,7 +53,7 @@ const DPR_CAPS: Record<0 | 1 | 2 | 3, number> = {
 };
 
 const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
-  { value: 'arboretum', label: 'Portal Arboretum (4 Specimens)' },
+  { value: 'arboretum', label: 'Grand Portal Arboretum (7 Specimens)' },
   { value: 'twin-hoops', label: 'Non-Abelian Twin Hoops (S₃)' },
   { value: 'saddle-pillar', label: 'Hyperbolic Saddle Pillar (450°)' },
   { value: 'quarter-turn', label: 'Quarter-Turn Wall-Walk (90° Roll)' },
@@ -178,6 +179,10 @@ export default function LocalSurgery() {
     w.updateFlatMirror({ gluing });
     w.setAnomalyKind(anomalyKind);
 
+    const bootJump = pStr(boot, 'jump', '');
+    if (anomalyKind === 'arboretum' && bootJump) {
+      w.jumpToArboretumWaypoint(bootJump as ArboretumSpecimenId);
+    }
     const bx = pNum(boot, 'x', NaN);
     const bz = pNum(boot, 'z', NaN);
     const byaw = pNum(boot, 'yaw', NaN);
@@ -304,6 +309,13 @@ export default function LocalSurgery() {
     if (!w) return;
     w.clearMarkers();
     w.clearTrail();
+    refreshDiagnostics();
+  }, [refreshDiagnostics]);
+
+  const handleJumpArboretum = useCallback((id: ArboretumSpecimenId) => {
+    const w = worldRef.current;
+    if (!w) return;
+    w.jumpToArboretumWaypoint(id);
     refreshDiagnostics();
   }, [refreshDiagnostics]);
 
@@ -469,7 +481,9 @@ export default function LocalSurgery() {
       uniforms.uQuality.value = qualityRef.current;
 
       uniforms.uInThroat.value = basis.inThroat ? 1 : 0;
-      uniforms.uThroatMode.value = state.chart.kind === 'throat' && state.chart.anomalyId.includes('bag') ? 1.0 : 0.0;
+      uniforms.uThroatMode.value = state.chart.kind === 'throat'
+        ? (state.chart.anomalyId.includes('bag') ? 1.0 : state.chart.anomalyId.includes('wormhole') ? 2.0 : 0.0)
+        : 0.0;
       uniforms.uCamPos.value.set(basis.pos[0], basis.pos[1], basis.pos[2]);
       uniforms.uCamRight.value.set(basis.extRight[0], basis.extRight[1], basis.extRight[2]);
       uniforms.uCamUp.value.set(basis.extUp[0], basis.extUp[1], basis.extUp[2]);
@@ -730,13 +744,29 @@ export default function LocalSurgery() {
 
       {anomalyKind === 'arboretum' && (
         <>
+          <div className="ls-wayfinder">
+            <span className="ls-wayfinder-label">Jump to specimen (keeps state)</span>
+            <div className="ls-wayfinder-grid">
+              {ARBORETUM_WAYPOINTS.map((wp) => (
+                <button
+                  key={wp.id}
+                  type="button"
+                  className="ls-wayfinder-btn"
+                  title={wp.title}
+                  onClick={() => handleJumpArboretum(wp.id)}
+                >
+                  {wp.shortLabel}
+                </button>
+              ))}
+            </div>
+          </div>
           <Checkbox
             label="Photon / neck rings on spheres"
             checked={showCritRing}
             onChange={setShowCritRing}
           />
           <Note>
-            Four localized surgeries sharing one flat courtyard: <strong>SW Bronze Hoop</strong> (Sheet 2), <strong>SE Mirror Doorway</strong> (det −1), <strong>NW ℝP³ Sphere</strong> (upside down), and <strong>NE Bag of Gold</strong> (12-pillar rotunda). Walk between them and combine their effects!
+            56m × 56m sculpture park with <strong>7 live local surgeries</strong> &amp; carved specimen plaques: <strong>I Ring</strong> (S1↔2), <strong>II Mirror</strong> (det −1), <strong>III Scale</strong> (2×/0.5×), <strong>IV S₃ Hoop</strong> (S2↔3), <strong>V ℝP³</strong> (180°), <strong>VI Bag</strong> (~71×), and <strong>VII Wormhole</strong>. Walk or jump between them to stack all 4 states!
           </Note>
         </>
       )}
@@ -1065,7 +1095,7 @@ export default function LocalSurgery() {
   ];
 
   const stageHint = anomalyKind === 'arboretum'
-    ? 'Portal Arboretum · walk freely between SW Hoop, SE Mirror Door, NW ℝP³ Sphere, and NE Bag of Gold'
+    ? 'Grand Portal Arboretum (56m) · 7 live surgeries & specimen plaques'
     : anomalyKind === 'twin-hoops'
       ? 'Step through Gold Hoop A (left) to wake up Silver Hoop B (right) into Sheet 3 · AB ≠ BA'
       : anomalyKind === 'saddle-pillar'

@@ -76,9 +76,12 @@ import {
   type QuarterTurnConfig,
 } from './quarterTurnAnomaly';
 import {
+  ARBORETUM_OBSTACLES,
+  ARBORETUM_WAYPOINTS,
   DEFAULT_ARBORETUM_CONFIG,
   resolveArboretumFlatTransition,
   type ArboretumConfig,
+  type ArboretumSpecimenId,
 } from './arboretumAnomaly';
 
 export type AnomalyKind =
@@ -174,6 +177,7 @@ export class LocalSurgeryWorld {
   private bagAnomaly: BagOfGoldAnomaly;
   private arbRp3Anomaly: RP3AntipodalAnomaly;
   private arbBagAnomaly: BagOfGoldAnomaly;
+  private arbWormholeAnomaly: SmoothWormholeAnomaly;
   private pillarCfg: PillarConfig;
   private ringCfg: RingConfig;
   private screwCfg: ScrewConfig;
@@ -205,7 +209,8 @@ export class LocalSurgeryWorld {
       id: 'arb-rp3',
       center: this.arboretumCfg.rp3Center,
       rOut: this.arboretumCfg.sphereRadius,
-      rMin: this.arboretumCfg.sphereRadius * 0.62,
+      rMin: this.arboretumCfg.throatRMin,
+      lengthFactor: this.arboretumCfg.throatLengthFactor,
     });
     this.arbBagAnomaly = new BagOfGoldAnomaly({
       id: 'arb-bag',
@@ -213,6 +218,16 @@ export class LocalSurgeryWorld {
       rOut: this.arboretumCfg.sphereRadius,
       bulgeFactor: 2.35,
       neckRatio: 0.82,
+    });
+    this.arbWormholeAnomaly = new SmoothWormholeAnomaly({
+      id: 'arb-wormhole',
+      mouthACenter: this.arboretumCfg.wormholeA,
+      mouthBCenter: this.arboretumCfg.wormholeB,
+      rOut: this.arboretumCfg.sphereRadius,
+      rMin: this.arboretumCfg.throatRMin,
+      lengthFactor: this.arboretumCfg.throatLengthFactor,
+      gluing: 'non-orientable',
+      pavilionWalls: false,
     });
     this.pillarCfg = { ...DEFAULT_PILLAR_CONFIG };
     this.ringCfg = { ...DEFAULT_RING_CONFIG };
@@ -252,6 +267,10 @@ export class LocalSurgeryWorld {
 
   get arbBag(): BagOfGoldAnomaly {
     return this.arbBagAnomaly;
+  }
+
+  get arbWormhole(): SmoothWormholeAnomaly {
+    return this.arbWormholeAnomaly;
   }
 
   get pillar(): PillarConfig {
@@ -294,7 +313,7 @@ export class LocalSurgeryWorld {
     if (this.kind === 'wormhole') return [this.primaryWormhole];
     if (this.kind === 'rp3') return [this.rp3Anomaly];
     if (this.kind === 'bag') return [this.bagAnomaly];
-    if (this.kind === 'arboretum') return [this.arbRp3Anomaly, this.arbBagAnomaly];
+    if (this.kind === 'arboretum') return [this.arbRp3Anomaly, this.arbBagAnomaly, this.arbWormholeAnomaly];
     return [];
   }
 
@@ -304,6 +323,7 @@ export class LocalSurgeryWorld {
     if (id === this.bagAnomaly.id) return this.bagAnomaly;
     if (id === this.arbRp3Anomaly.id) return this.arbRp3Anomaly;
     if (id === this.arbBagAnomaly.id) return this.arbBagAnomaly;
+    if (id === this.arbWormholeAnomaly.id) return this.arbWormholeAnomaly;
     return null;
   }
 
@@ -351,8 +371,8 @@ export class LocalSurgeryWorld {
       return;
     }
     if (kind === 'arboretum') {
-      // Grand promenade vantage framing ALL FOUR portal specimens simultaneously!
-      this.recenter([0, EYE_HEIGHT, 12.6], 0, 0);
+      // Grand South Arrival Terrace overlooking the 56m x 56m 7-specimen Portal Arboretum!
+      this.recenter([0, EYE_HEIGHT, 15.8], 0, 0);
     } else if (kind === 'wormhole') {
       this.recenter([0, EYE_HEIGHT, this.primaryWormhole.config.pavilionWalls ? 12.2 : 8.6], 0, 0);
     } else if (kind === 'flat-mirror') {
@@ -503,6 +523,34 @@ export class LocalSurgeryWorld {
     this.recordTrail(true);
   }
 
+  /** Jump straight in front of a named Arboretum specimen & plaque while preserving stacked topological states! */
+  jumpToArboretumWaypoint(id: ArboretumSpecimenId): void {
+    if (this.kind !== 'arboretum') return;
+    const wp = ARBORETUM_WAYPOINTS.find((w) => w.id === id);
+    if (!wp) return;
+    // Preserve current handedness, inversion (up sign), sheet, and walkerScale!
+    let upSign = 1;
+    let hand: 1 | -1 = 1;
+    if (this.chart.kind === 'exterior') {
+      upSign = this.chart.frame.up[1] < 0 ? -1 : 1;
+      hand = frameHandedness(this.chart.frame);
+    }
+    const baseFrame = orthonormalizeFrame({
+      right: [hand * upSign, 0, 0],
+      up: [0, upSign, 0],
+      back: [0, 0, 1],
+    });
+    const frame = Math.abs(wp.yaw) > 1e-6 ? rotateFrameYaw(baseFrame, wp.yaw) : baseFrame;
+    this.chart = {
+      kind: 'exterior',
+      pos: [wp.pos[0], EYE_HEIGHT * this.walkerScale, wp.pos[2]],
+      frame,
+    };
+    this.pitch = 0;
+    this.enteredMouthSide = null;
+    this.recordTrail(true);
+  }
+
   look(dYaw: number, dPitch: number): void {
     this.pitch = Math.max(-1.42, Math.min(1.42, this.pitch + dPitch));
     if (Math.abs(dYaw) < 1e-10) return;
@@ -560,7 +608,7 @@ export class LocalSurgeryWorld {
       up: [0, 1, 0],
       handedness: frameHandedness(frame),
       sheet: this.sheet,
-      scale: this.kind === 'scale-portal' ? this.walkerScale : 1.0,
+      scale: this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0,
     };
     if (this.markers.length >= MAX_MARKERS) this.markers.shift();
     this.markers.push(marker);
@@ -584,11 +632,12 @@ export class LocalSurgeryWorld {
       return p;
     }
 
-    const scale = this.kind === 'scale-portal' ? this.walkerScale : 1.0;
+    const scale = this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0;
     const margin = 0.35 * Math.min(1.0, Math.max(0.35, scale));
+    const halfBound = this.kind === 'arboretum' ? this.arboretumCfg.parkHalf : COURTYARD_HALF;
 
-    p[0] = Math.max(-COURTYARD_HALF + margin, Math.min(COURTYARD_HALF - margin, p[0]));
-    p[2] = Math.max(-COURTYARD_HALF + margin, Math.min(COURTYARD_HALF - margin, p[2]));
+    p[0] = Math.max(-halfBound + margin, Math.min(halfBound - margin, p[0]));
+    p[2] = Math.max(-halfBound + margin, Math.min(halfBound - margin, p[2]));
     if ((this.kind === 'pillar' && this.pillarCfg.mode === 'cosmic-string') || this.kind === 'saddle-pillar') {
       const r = Math.hypot(p[0], p[2]);
       const maxR = COURTYARD_HALF - margin;
@@ -632,7 +681,8 @@ export class LocalSurgeryWorld {
       }
     }
 
-    for (const [minX, maxX, minZ, maxZ] of LANDMARK_FOOTPRINTS) {
+    const footprints = this.kind === 'arboretum' ? ARBORETUM_OBSTACLES : LANDMARK_FOOTPRINTS;
+    for (const [minX, maxX, minZ, maxZ] of footprints) {
       if (p[0] > minX - margin && p[0] < maxX + margin && p[2] > minZ - margin && p[2] < maxZ + margin) {
         const dxMin = Math.abs(p[0] - (minX - margin));
         const dxMax = Math.abs(p[0] - (maxX + margin));
@@ -654,7 +704,7 @@ export class LocalSurgeryWorld {
     const mag = Math.hypot(strafe, grounded ? 0 : rise, fwd);
     if (mag < 1e-6 || dt <= 0) return;
 
-    const speedScale = this.kind === 'scale-portal' ? this.walkerScale : 1.0;
+    const speedScale = this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0;
     const ds = Math.min(1.0, mag) * speed * speedScale * dt;
     const lr = strafe;
     let lu = grounded ? 0 : rise;
@@ -786,27 +836,38 @@ export class LocalSurgeryWorld {
         return;
       }
 
-      // Portal Arboretum: check flat specimens (SW Ring & SE Mirror Doorway) first, then NW RP^3 & NE Bag spheres!
+      // Portal Arboretum: check all 4 flat specimens (I Ring, II Mirror, III Scale, IV S_3 Hoop) first, then V/VI/VII spheres!
       let arbPos = p1;
       let arbFrame = this.chart.frame;
       if (this.kind === 'arboretum') {
-        const flatRes = resolveArboretumFlatTransition(this.arboretumCfg, p0, p1, this.chart.frame, this.sheet);
+        const flatRes = resolveArboretumFlatTransition(
+          this.arboretumCfg,
+          p0,
+          p1,
+          this.chart.frame,
+          this.sheet,
+          this.walkerScale,
+        );
         arbPos = flatRes.pos;
         arbFrame = flatRes.frame;
         this.sheet = flatRes.sheet;
+        this.walkerScale = flatRes.walkerScale;
         if (flatRes.crossed) {
           this.crossings += 1;
           const upSign = arbFrame.up[1] < 0 ? -1 : 1;
           const nextFrame = grounded
             ? orthonormalizeFrame({ right: arbFrame.right, up: [0, upSign, 0], back: arbFrame.back })
             : arbFrame;
-          this.chart = { kind: 'exterior', pos: arbPos, frame: nextFrame };
+          const nextPos: Vec3 = grounded
+            ? [arbPos[0], EYE_HEIGHT * this.walkerScale, arbPos[2]]
+            : arbPos;
+          this.chart = { kind: 'exterior', pos: nextPos, frame: nextFrame };
           this.recordTrail(false);
           return;
         }
       }
 
-      // Radial spherical-mouth anomalies (Wormhole, RP^3, Bag of Gold, and Arboretum spheres)
+      // Radial spherical-mouth anomalies (Wormhole, RP^3, Bag of Gold, and Arboretum spheres V/VI/VII)
       const radials = this.activeRadialAnomalies();
       let bestT = 2;
       let hitAnom: LocalizedAnomaly | null = null;
@@ -827,11 +888,12 @@ export class LocalSurgeryWorld {
         const enterChart = hitAnom.enter(hitMouthId, entryPos, arbFrame);
         this.enteredMouthSide = hitMouthId.endsWith(':A') ? 'A' : 'B';
         const remaining = ds * Math.max(0, 1 - bestT);
+        const keepEq = grounded && (this.kind !== 'arboretum' || Math.abs(this.walkerScale - 1.0) < 0.05);
         if (remaining > 1e-6) {
-          const res = hitAnom.stepGeodesic(enterChart, localDir, remaining, grounded);
+          const res = hitAnom.stepGeodesic(enterChart, localDir, remaining, keepEq);
           this.chart = res.chart;
           if (res.exitedMouthId) {
-            if (hitAnom.id === this.primaryWormhole.id) {
+            if (hitAnom.id === this.primaryWormhole.id || hitAnom.id === this.arbWormholeAnomaly.id) {
               const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
               if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
             } else if (res.crossedThrough) {
@@ -852,10 +914,11 @@ export class LocalSurgeryWorld {
     } else {
       const anom = this.activeRadialAnomaly();
       if (anom) {
-        const res = anom.stepGeodesic(this.chart, localDir, ds, grounded);
+        const keepEq = grounded && (this.kind !== 'arboretum' || Math.abs(this.walkerScale - 1.0) < 0.05);
+        const res = anom.stepGeodesic(this.chart, localDir, ds, keepEq);
         this.chart = res.chart;
         if (res.exitedMouthId) {
-          if (this.kind === 'wormhole') {
+          if (anom.id === this.primaryWormhole.id || anom.id === this.arbWormholeAnomaly.id) {
             const exitSide = res.exitedMouthId.endsWith(':A') ? 'A' : 'B';
             if (this.enteredMouthSide && exitSide !== this.enteredMouthSide) this.crossings += 1;
           } else if (res.crossedThrough) {
@@ -995,9 +1058,11 @@ export class LocalSurgeryWorld {
     let inverted = false;
     let activeThroatKind: 'none' | 'wormhole' | 'rp3' | 'bag' = 'none';
 
-    if (this.chart.anomalyId === this.primaryWormhole.id) {
-      rNow = evalThroatRadius(this.primaryWormhole.coeffs, this.chart.ell).r;
-      handedness = this.primaryWormhole.localChartParity(this.chart.u, this.chart.frame, this.chart.ell);
+    if (this.chart.anomalyId === this.primaryWormhole.id || this.chart.anomalyId === this.arbWormholeAnomaly.id) {
+      const wh = this.chart.anomalyId === this.arbWormholeAnomaly.id ? this.arbWormholeAnomaly : this.primaryWormhole;
+      rNow = evalThroatRadius(wh.coeffs, this.chart.ell).r;
+      handedness = wh.localChartParity(this.chart.u, this.chart.frame, this.chart.ell);
+      inverted = prev ? prev.frame.up[1] < -0.2 : false;
       activeThroatKind = 'wormhole';
     } else if (this.chart.anomalyId === this.rp3Anomaly.id || this.chart.anomalyId === this.arbRp3Anomaly.id) {
       const rp = this.chart.anomalyId === this.arbRp3Anomaly.id ? this.arbRp3Anomaly : this.rp3Anomaly;

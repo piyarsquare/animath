@@ -652,7 +652,21 @@ export function traceSingleQuarterTurnRay(
   return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
 }
 
-/** Trace one horizontal ray inside the 4-Specimen Portal Arboretum. */
+/** Distance to axis-aligned square park wall at ±half. */
+function rayToBoxWall(ro: Vec3, rd: Vec3, half: number): number {
+  let best = 75;
+  if (Math.abs(rd[0]) > 1e-7) {
+    const tx = ((rd[0] > 0 ? half : -half) - ro[0]) / rd[0];
+    if (tx > 0 && tx < best) best = tx;
+  }
+  if (Math.abs(rd[2]) > 1e-7) {
+    const tz = ((rd[2] > 0 ? half : -half) - ro[2]) / rd[2];
+    if (tz > 0 && tz < best) best = tz;
+  }
+  return best;
+}
+
+/** Trace one horizontal ray inside the 56m 7-Specimen Grand Portal Arboretum. */
 export function traceSingleArboretumRay(
   world: LocalSurgeryWorld,
   cfg: ArboretumConfig,
@@ -660,47 +674,78 @@ export function traceSingleArboretumRay(
   dir: Vec3,
 ): TracedFanRay {
   const rd = norm3([dir[0], 0, dir[2]]);
-  const ro: Vec3 = [origin[0], 1.56, origin[2]];
-  const tWall = rayToCourtyardWall(ro, rd);
+  const ro: Vec3 = [origin[0], Math.max(0.25, origin[1]), origin[2]];
+  const sheet = world.getState().sheet;
+  const bound = cfg.parkHalf;
+  const tWall = rayToBoxWall(ro, rd, bound);
 
-  // Check nearest of all 4 specimens: SW Ring, SE Mirror A/B, NW RP^3, NE Bag
-  let tRing = Infinity;
-  if (Math.abs(rd[2]) > 1e-7) {
-    const t = (cfg.ringCenter[2] - ro[2]) / rd[2];
-    if (t > 1e-4) {
-      const dx = ro[0] + rd[0] * t - cfg.ringCenter[0];
-      if (Math.abs(dx) < cfg.ringRadius) tRing = t;
-    }
-  }
+  const hitDiskAt = (ctr: Vec3, rad: number): number => {
+    if (Math.abs(rd[2]) < 1e-7) return Infinity;
+    const t = (ctr[2] - ro[2]) / rd[2];
+    if (t <= 1e-4) return Infinity;
+    const dx = ro[0] + rd[0] * t - ctr[0];
+    return Math.abs(dx) < rad ? t : Infinity;
+  };
+
+  // I. SW Ring, II. SE Mirror A/B, III. West Scale A/B, IV. East S_3 Hoop, V. RP^3, VI. Bag, VII. Wormhole A/B
+  const tRing = hitDiskAt(cfg.ringCenter, cfg.ringRadius);
+  const tTwin = hitDiskAt(cfg.twinCenter, cfg.twinRadius);
   const tDoorA = rayHitRectPortal([ro[0] - cfg.doorCenterX, ro[1], ro[2]], rd, cfg.doorZA, cfg.doorHalfW, cfg.doorHeight);
   const tDoorB = rayHitRectPortal([ro[0] - cfg.doorCenterX, ro[1], ro[2]], rd, cfg.doorZB, cfg.doorHalfW, cfg.doorHeight);
-  const tRP3 = raySphereEntry(ro, rd, cfg.rp3Center, cfg.sphereRadius);
-  const tBag = raySphereEntry(ro, rd, cfg.bagCenter, cfg.sphereRadius);
-  const tMin = Math.min(tRing, tDoorA, tDoorB, tRP3, tBag);
+  const lam = cfg.scaleFactor;
+  const tScaleA = rayHitRectPortal([ro[0] - cfg.scaleCenterX, ro[1], ro[2]], rd, cfg.scaleZA, cfg.scaleHalfWA, cfg.scaleHeightA);
+  const tScaleB = rayHitRectPortal([ro[0] - cfg.scaleCenterX, ro[1], ro[2]], rd, cfg.scaleZB, cfg.scaleHalfWA / lam, cfg.scaleHeightA / lam);
+  const tRP3 = raySphereEntry([ro[0], cfg.rp3Center[1], ro[2]], rd, cfg.rp3Center, cfg.sphereRadius);
+  const tBag = raySphereEntry([ro[0], cfg.bagCenter[1], ro[2]], rd, cfg.bagCenter, cfg.sphereRadius);
+  const tWhA = raySphereEntry([ro[0], cfg.wormholeA[1], ro[2]], rd, cfg.wormholeA, cfg.sphereRadius);
+  const tWhB = raySphereEntry([ro[0], cfg.wormholeB[1], ro[2]], rd, cfg.wormholeB, cfg.sphereRadius);
+  const tWh = Math.min(tWhA, tWhB);
+  const tMin = Math.min(tRing, tTwin, tDoorA, tDoorB, tScaleA, tScaleB, tRP3, tBag, tWh);
 
   if (tMin >= tWall || !Number.isFinite(tMin)) {
     const end = addScaled3(ro, rd, tWall);
     return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
   }
-  if (tMin === tRP3) return traceSingleRP3Ray(world.arbRp3, ro, rd);
-  if (tMin === tBag) return traceSingleBagRay(world.arbBag, ro, rd);
-  if (tMin === tRing) {
-    const hp = addScaled3(ro, rd, tRing);
+  if (tMin === tRP3) return traceSingleRP3Ray(world.arbRp3, [ro[0], cfg.rp3Center[1], ro[2]], rd);
+  if (tMin === tBag) return traceSingleBagRay(world.arbBag, [ro[0], cfg.bagCenter[1], ro[2]], rd);
+  if (tMin === tWh) return traceSingleHorizontalRay(world.arbWormhole, [ro[0], cfg.wormholeA[1], ro[2]], rd);
+  if (tMin === tRing || tMin === tTwin) {
+    const isRing = tMin === tRing;
+    const hp = addScaled3(ro, rd, tMin);
     const end = addScaled3(ro, rd, tWall);
+    const nextSheet = applyTwinHoopMonodromy(sheet, isRing ? 'A' : 'B');
     return {
-      outcome: 'transmitted',
-      impactB: Math.abs(hp[0] - cfg.ringCenter[0]),
+      outcome: nextSheet !== sheet ? (nextSheet === 2 ? 'deflected' : 'transmitted') : 'miss',
+      impactB: Math.abs(hp[0] - (isRing ? cfg.ringCenter[0] : cfg.twinCenter[0])),
       exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
       interiorCurve: [],
     };
   }
-  // SE Mirror Doorway A <-> B
+  if (tMin === tScaleA || tMin === tScaleB) {
+    const hitA = tScaleA <= tScaleB;
+    const hp = addScaled3(ro, rd, tMin);
+    const mult = hitA ? 1 / lam : lam;
+    const outZ = hitA ? cfg.scaleZB : cfg.scaleZA;
+    const outPos: Vec3 = [
+      cfg.scaleCenterX + (hp[0] - cfg.scaleCenterX) * mult,
+      hp[1] * mult,
+      outZ + (rd[2] >= 0 ? 0.02 : -0.02),
+    ];
+    const end2 = addScaled3(outPos, rd, rayToBoxWall(outPos, rd, bound));
+    return {
+      outcome: 'transmitted',
+      impactB: Math.abs(hp[0] - cfg.scaleCenterX),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+    };
+  }
+  // II. SE Mirror Doorway A <-> B
   const hitA = tDoorA <= tDoorB;
   const hp = addScaled3(ro, rd, hitA ? tDoorA : tDoorB);
   const outZ = hitA ? cfg.doorZB : cfg.doorZA;
   const outPos: Vec3 = [cfg.doorCenterX - (hp[0] - cfg.doorCenterX), hp[1], outZ + (rd[2] >= 0 ? 0.02 : -0.02)];
   const outDir: Vec3 = [-rd[0], 0, rd[2]];
-  const end2 = addScaled3(outPos, outDir, rayToCourtyardWall(outPos, outDir));
+  const end2 = addScaled3(outPos, outDir, rayToBoxWall(outPos, outDir, bound));
   return {
     outcome: 'deflected',
     impactB: Math.abs(hp[0] - cfg.doorCenterX),

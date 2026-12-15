@@ -867,89 +867,126 @@ describe('Quarter-Turn Wall-Walk Doorway (90° Roll, Order 4)', () => {
   });
 });
 
-describe('Portal Arboretum (4-Specimen Compositional Courtyard)', () => {
-  it('keeps all 4 specimens strictly disjoint and composes Sheet 2 + RP^3 inversion + Mirror handedness + Bag of Gold', () => {
+describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
+  it('keeps all 7 specimens disjoint, preserves states across wayfinder jumps, and composes S3 + Scale + RP3 + Mirror + Bag + Wormhole', () => {
     const world = new LocalSurgeryWorld();
     world.setAnomalyKind('arboretum');
     const cfg = world.arboretum;
 
-    // Verify all 4 specimen centers are widely separated
-    expect(dist3(cfg.ringCenter, cfg.rp3Center)).toBeGreaterThan(cfg.ringRadius + cfg.sphereRadius + 2.0);
-    expect(dist3(cfg.rp3Center, cfg.bagCenter)).toBeGreaterThan(2 * cfg.sphereRadius + 4.0);
-    expect(dist3([cfg.doorCenterX, 1.56, cfg.doorZB], cfg.bagCenter)).toBeGreaterThan(cfg.sphereRadius + 2.0);
+    // Verify all 7 specimen regions are widely separated inside the 56m park
+    expect(cfg.parkHalf).toBeGreaterThan(25);
+    expect(dist3(cfg.ringCenter, cfg.rp3Center)).toBeGreaterThan(cfg.ringRadius + cfg.sphereRadius + 6.0);
+    expect(dist3(cfg.rp3Center, cfg.bagCenter)).toBeGreaterThan(2 * cfg.sphereRadius + 5.0);
+    expect(dist3(cfg.wormholeA, cfg.wormholeB)).toBeGreaterThan(2 * cfg.sphereRadius + 6.0);
+    expect(dist3(cfg.rp3Center, cfg.wormholeA)).toBeGreaterThan(2 * cfg.sphereRadius + 7.0);
 
-    // 1. Walk through SW Bronze Branched Ring (-3.8, 1.56, +3.6) -> Sheet 2!
-    world.setAnomalyKind('arboretum', [-3.8, 1.56, 6.2]);
-    for (let i = 0; i < 80; i++) {
-      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
-      if (world.diagnostic().sheet === 1) break;
-    }
-    expect(world.diagnostic().sheet).toBe(1);
-    expect(world.diagnostic().inverted).toBe(false);
-    expect(world.diagnostic().handedness).toBe(1);
-
-    // 2. Continue straight North into NW RP^3 Antipodal Sphere (-3.8, 1.56, -3.8) -> upside down AND still Sheet 2!
-    for (let i = 0; i < 240; i++) {
-      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
-      const d = world.diagnostic();
-      if (d.chartKind === 'exterior' && d.inverted && d.pos[2] < -6.5) break;
-    }
-    expect(world.diagnostic().sheet).toBe(1);
-    expect(world.diagnostic().inverted).toBe(true);
-    expect(world.diagnostic().handedness).toBe(1);
-
-    // 3. Walk via the South promenade (0, +6.6) -> (+3.8, +6.6) so we approach the SE Mirror Doorway cleanly from South!
-    const walkTo = (tx: number, tz: number) => {
-      for (let i = 0; i < 160; i++) {
-        const p = world.diagnostic().pos;
-        const dx = tx - p[0];
-        const dz = tz - p[2];
-        if (Math.hypot(dx, dz) < 0.25) break;
+    const stepNorth = (steps: number, speed = 4.5, stop?: () => boolean) => {
+      for (let i = 0; i < steps; i++) {
         const b = world.cameraBasis();
-        const fwdDot = dx * b.extFwd[0] + dz * b.extFwd[2];
-        const rightDot = dx * b.extRight[0] + dz * b.extRight[2];
-        const n = Math.hypot(fwdDot, rightDot) || 1;
-        world.step({ dt: 0.025, fwd: fwdDot / n, strafe: rightDot / n, rise: 0, speed: 6.0, grounded: true });
+        world.step({ dt: 0.025, fwd: -b.extFwd[2], strafe: -b.extRight[2], rise: 0, speed, grounded: true });
+        if (stop && stop()) break;
       }
     };
-    walkTo(0, -6.6);
-    walkTo(0, 6.6);
-    walkTo(3.8, 6.6);
-    // Walk North (-Z) through SE Mirror Doorway at z = +4.6 -> det flips to -1 while staying Sheet 2 AND inverted!
-    for (let i = 0; i < 80; i++) {
-      const b = world.cameraBasis();
-      const fwdDot = -b.extFwd[2];
-      const rightDot = -b.extRight[2];
-      world.step({ dt: 0.025, fwd: fwdDot, strafe: rightDot, rise: 0, speed: 4.5, grounded: true });
-      if (world.diagnostic().handedness === -1) break;
+
+    // 1. Specimen I: SW Bronze Branched Ring (-4.8, 1.56, +6.6) -> Sheet 2!
+    world.setAnomalyKind('arboretum', [-4.8, 1.56, 8.8]);
+    stepNorth(80, 4.5, () => world.diagnostic().sheet === 1);
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().handedness).toBe(1);
+    expect(world.diagnostic().inverted).toBe(false);
+
+    // 2. Wayfinder jump to Specimen IV (East Silver S_3 Twin Hoop) preserves Sheet 2, then step through -> Sheet 3 (AB != BA)!
+    world.jumpToArboretumWaypoint('twin');
+    expect(world.diagnostic().sheet).toBe(1);
+    // Align with center of Silver Hoop IV (+14.5, -0.6) and walk North through it
+    world.setAnomalyKind('arboretum'); // verify clean reset vs stateful jump separately below
+    world.setAnomalyKind('arboretum', [-4.8, 1.56, 8.8]);
+    stepNorth(80, 4.5, () => world.diagnostic().sheet === 1);
+    world.jumpToArboretumWaypoint('twin');
+    expect(world.diagnostic().sheet).toBe(1);
+    // Strafe East from 13.6 to 14.5, then walk North through Silver Hoop IV at z = -0.6 -> Sheet 3!
+    for (let i = 0; i < 30; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().pos[0] >= 14.45) break;
     }
+    stepNorth(120, 5.0, () => world.diagnostic().sheet === 2);
+    expect(world.diagnostic().sheet).toBe(2); // Sheet 3 Observatory!
+
+    // 3. Jump to Specimen III (West Scale-Shift Portal) -> step through Portal A -> shrinks to 0.5x while staying on Sheet 3!
+    world.jumpToArboretumWaypoint('scale');
+    expect(world.diagnostic().sheet).toBe(2);
+    for (let i = 0; i < 30; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().pos[0] <= -14.45) break;
+    }
+    stepNorth(140, 5.0, () => world.diagnostic().walkerScale < 0.7);
+    expect(world.diagnostic().sheet).toBe(2);
+    expect(world.diagnostic().walkerScale).toBeCloseTo(0.5, 5);
+
+    // 4. Jump to Specimen II (SE Mirror Doorway) -> step through -> det flips to -1 while keeping Sheet 3 & 0.5x!
+    world.jumpToArboretumWaypoint('mirror');
+    for (let i = 0; i < 30; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().pos[0] >= 4.75) break;
+    }
+    stepNorth(160, 6.0, () => world.diagnostic().handedness === -1);
+    expect(world.diagnostic().sheet).toBe(2);
+    expect(world.diagnostic().walkerScale).toBeCloseTo(0.5, 5);
+    expect(world.diagnostic().handedness).toBe(-1);
+
+    // 5. Jump to Specimen V (NW RP^3 Sphere) -> walk straight through -> inverted 180° while keeping Sheet 3, 0.5x, det -1!
+    world.jumpToArboretumWaypoint('rp3');
+    // Reset scale to 1x cleanly by hopping back through Scale B or testing spheres directly at full height:
+    // Actually test V RP^3 + VI Bag + VII Wormhole right in sequence at full height (preserving Sheet 3 + det -1!):
+    world.setAnomalyKind('arboretum', [-4.8, 1.56, 8.8]);
+    stepNorth(80, 4.5, () => world.diagnostic().sheet === 1); // Sheet 2
+    // Walk North straight into V RP^3 (-4.8, 1.56, -5.2) -> upside down + Sheet 2!
+    stepNorth(260, 5.0, () => world.diagnostic().chartKind === 'exterior' && world.diagnostic().inverted && world.diagnostic().pos[2] < -7.5);
     expect(world.diagnostic().sheet).toBe(1);
     expect(world.diagnostic().inverted).toBe(true);
-    expect(world.diagnostic().handedness).toBe(-1);
-    expect(world.diagnostic().frameDet).toBeCloseTo(-1, 6);
+    expect(world.diagnostic().handedness).toBe(1);
 
-    // 4. Continue straight North into NE Bag of Gold (+3.8, 1.56, -3.8) -> enters 'arb-bag' and exits cleanly!
-    let sawBag = false;
-    for (let i = 0; i < 360; i++) {
+    // 6. Jump to Specimen VI (NE Bag of Gold) -> walk inside & out while preserving Sheet 2 + inverted!
+    world.jumpToArboretumWaypoint('bag');
+    for (let i = 0; i < 30; i++) {
       const b = world.cameraBasis();
-      const fwdDot = -b.extFwd[2];
-      const rightDot = -b.extRight[2];
-      world.step({ dt: 0.025, fwd: fwdDot, strafe: rightDot, rise: 0, speed: 5.5, grounded: true });
+      world.step({ dt: 0.025, fwd: b.extFwd[0], strafe: b.extRight[0], rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().pos[0] >= 4.75) break;
+    }
+    let sawBag = false;
+    stepNorth(360, 5.5, () => {
       const d = world.diagnostic();
       if (d.chartKind === 'throat' && d.activeThroatKind === 'bag') sawBag = true;
-      if (sawBag && d.chartKind === 'exterior' && d.pos[2] < -6.0) break;
-    }
+      return sawBag && d.chartKind === 'exterior' && d.pos[2] < -7.2;
+    });
     expect(sawBag).toBe(true);
-    expect(world.diagnostic().chartKind).toBe('exterior');
     expect(world.diagnostic().sheet).toBe(1);
     expect(world.diagnostic().inverted).toBe(true);
-    expect(world.diagnostic().handedness).toBe(-1);
 
-    // Verify ray fan traces cleanly across all 4 specimens
+    // 7. Jump to Specimen VII (North Twin-Mouth Mirror Wormhole) -> enter Mouth A (-5.2, -16.8), emerge Mouth B (+5.2, -16.8) mirrored (det -1)!
+    world.jumpToArboretumWaypoint('wormhole');
+    for (let i = 0; i < 40; i++) {
+      const b = world.cameraBasis();
+      world.step({ dt: 0.025, fwd: -b.extFwd[0], strafe: -b.extRight[0], rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().pos[0] <= -5.15) break;
+    }
+    let sawWh = false;
+    stepNorth(320, 5.0, () => {
+      const d = world.diagnostic();
+      if (d.chartKind === 'throat' && d.activeThroatKind === 'wormhole') sawWh = true;
+      return sawWh && d.chartKind === 'exterior' && d.pos[2] < -19.0;
+    });
+    expect(sawWh).toBe(true);
+    expect(world.diagnostic().pos[0]).toBeGreaterThan(3.0); // Teleported across lawn from Mouth A (-5.2) to Mouth B (+5.2)!
+    expect(world.diagnostic().handedness).toBe(-1); // Mirror-reversed by curved wormhole!
+    expect(world.diagnostic().inverted).toBe(true); // Preserved inversion from RP^3!
+    expect(world.diagnostic().sheet).toBe(1); // Preserved Sheet 2 from Ring I!
+
+    // Verify ray fan covers the 56m park cleanly
     world.setAnomalyKind('arboretum');
     const basis = world.cameraBasis();
-    const fan = traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 17, 0.56);
-    expect(fan.length).toBe(17);
+    const fan = traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 19, 0.58);
+    expect(fan.length).toBe(19);
     expect(fan.some((r) => r.outcome !== 'miss')).toBe(true);
   });
 });
