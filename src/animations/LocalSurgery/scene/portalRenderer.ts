@@ -26,6 +26,9 @@ import type { PlacedMarker, Vec3 } from '../math/types';
 import { SHEET_SKY_THEMES, SURGERY_LOOKS, type SurgeryLookId } from './looks';
 import { createSurgeryMaterials, type SurgeryMaterials } from './materials';
 import {
+  BAG_EXIT_SKY_FS,
+  BAG_EXIT_SKY_VS,
+  BAG_SPHERE_FS,
   MIRROR_BLIT_FS,
   MIRROR_BLIT_VS,
   PORTAL_WINDOW_FS,
@@ -201,6 +204,7 @@ export class LocalSurgeryRenderer {
 
   // Render targets (reused across frames, zero per-frame allocation)
   private portalRTs: THREE.WebGLRenderTarget[] = [];
+  private bagPortalRT: THREE.WebGLRenderTarget;
   private mirrorRT: THREE.WebGLRenderTarget;
   private blitScene: THREE.Scene;
   private blitCam: THREE.OrthographicCamera;
@@ -209,6 +213,8 @@ export class LocalSurgeryRenderer {
 
   // Interior 3D scenes for Bag of Gold & Wormhole/RP^3 throats
   private bagScene: THREE.Scene | null = null;
+  private bagExitSkyMat: THREE.ShaderMaterial | null = null;
+  private bagExitRadius = 12.0;
   private bagSig = '';
   private throatScene: THREE.Scene | null = null;
   private throatFarCapMat: THREE.ShaderMaterial | null = null;
@@ -222,7 +228,7 @@ export class LocalSurgeryRenderer {
   private lastViewportH = 1;
   private lastDpr = 1;
   private lastQuality: 0 | 1 | 2 | 3 = 1;
-  private cubeRes = 256;
+  private cubeRes = 512;
   private rtType: THREE.TextureDataType = THREE.UnsignedByteType;
   private disposed = false;
 
@@ -307,6 +313,12 @@ export class LocalSurgeryRenderer {
         type: this.rtType,
       }));
     }
+    this.bagPortalRT = new THREE.WebGLRenderTarget(512, 512, {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      type: this.rtType,
+    });
     this.mirrorRT = new THREE.WebGLRenderTarget(512, 512, {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
@@ -375,9 +387,10 @@ export class LocalSurgeryRenderer {
     for (const rt of this.portalRTs) {
       rt.setSize(pW, pH);
     }
+    this.bagPortalRT.setSize(pW, pH);
     this.mirrorRT.setSize(drawW, drawH);
 
-    const nextCubeRes = quality === 0 ? 128 : quality <= 2 ? 256 : 384;
+    const nextCubeRes = quality === 0 ? 256 : 512;
     if (nextCubeRes !== this.cubeRes) {
       this.cubeRes = nextCubeRes;
       this.cubeSig = ''; // refresh CubeMaps lazily at new resolution
@@ -453,7 +466,8 @@ export class LocalSurgeryRenderer {
       minFilter: THREE.LinearMipmapLinearFilter,
       type: this.rtType,
     });
-    const ownsInnerRT = !opts.shareOuterAsInner;
+    const isBag = opts.mode === 2;
+    const ownsInnerRT = !opts.shareOuterAsInner && !isBag;
     const innerRT = ownsInnerRT
       ? new THREE.WebGLCubeRenderTarget(this.cubeRes, {
           generateMipmaps: true,
@@ -462,22 +476,39 @@ export class LocalSurgeryRenderer {
         })
       : outerRT;
 
-    const mat = new THREE.ShaderMaterial({
-      vertexShader: SPHERE_PORTAL_VS,
-      fragmentShader: SPHERE_PORTAL_FS,
-      uniforms: {
-        uInnerCube: { value: innerRT.texture },
-        uOuterCube: { value: outerRT.texture },
-        uCamPos: { value: new THREE.Vector3() },
-        uSphereCenter: { value: new THREE.Vector3(opts.center[0], opts.center[1], opts.center[2]) },
-        uGluing: { value: new THREE.Vector3(opts.gluing[0], opts.gluing[1], opts.gluing[2]) },
-        uAccent: { value: new THREE.Vector3(opts.accent[0], opts.accent[1], opts.accent[2]) },
-        uCritRatio: { value: opts.critRatio },
-        uMode: { value: opts.mode },
-        uShowCritRing: { value: 0.0 },
-      },
-      toneMapped: true,
-    });
+    const mat = isBag
+      ? new THREE.ShaderMaterial({
+          vertexShader: SPHERE_PORTAL_VS,
+          fragmentShader: BAG_SPHERE_FS,
+          uniforms: {
+            uBagTex: { value: this.bagPortalRT.texture },
+            uOuterCube: { value: outerRT.texture },
+            uViewport: { value: new THREE.Vector2(this.lastViewportW, this.lastViewportH) },
+            uCamPos: { value: new THREE.Vector3() },
+            uSphereCenter: { value: new THREE.Vector3(opts.center[0], opts.center[1], opts.center[2]) },
+            uAccent: { value: new THREE.Vector3(opts.accent[0], opts.accent[1], opts.accent[2]) },
+            uRadius: { value: opts.radius },
+            uCritRatio: { value: opts.critRatio },
+            uShowCritRing: { value: 0.0 },
+          },
+          toneMapped: true,
+        })
+      : new THREE.ShaderMaterial({
+          vertexShader: SPHERE_PORTAL_VS,
+          fragmentShader: SPHERE_PORTAL_FS,
+          uniforms: {
+            uInnerCube: { value: innerRT.texture },
+            uOuterCube: { value: outerRT.texture },
+            uCamPos: { value: new THREE.Vector3() },
+            uSphereCenter: { value: new THREE.Vector3(opts.center[0], opts.center[1], opts.center[2]) },
+            uGluing: { value: new THREE.Vector3(opts.gluing[0], opts.gluing[1], opts.gluing[2]) },
+            uAccent: { value: new THREE.Vector3(opts.accent[0], opts.accent[1], opts.accent[2]) },
+            uCritRatio: { value: opts.critRatio },
+            uMode: { value: opts.mode },
+            uShowCritRing: { value: 0.0 },
+          },
+          toneMapped: true,
+        });
     const mesh = new THREE.Mesh(new THREE.SphereGeometry(opts.radius, 40, 28), mat);
     mesh.position.set(opts.center[0], opts.center[1], opts.center[2]);
     this.portalGroup.add(mesh);
@@ -1061,15 +1092,35 @@ export class LocalSurgeryRenderer {
 
   private ensureBagScene(world: LocalSurgeryWorld): THREE.Scene {
     const co = world.anomalyKind === 'arboretum' ? world.arbBag.coeffs : world.bag.coeffs;
-    const sig = `${co.bellyR.toFixed(2)}:${co.rNeck.toFixed(2)}`;
+    const sig = `${co.bellyR.toFixed(2)}:${co.rNeck.toFixed(2)}:${co.lTotal.toFixed(2)}`;
     if (this.bagScene && this.bagSig === sig) return this.bagScene;
     if (this.bagScene) {
       disposeGroupGeometries(this.bagScene);
+      this.bagExitSkyMat?.dispose();
       this.bagScene = null;
+      this.bagExitSkyMat = null;
     }
-    this.bagScene = buildBagInteriorScene(co, this.mats);
+    const sc = buildBagInteriorScene(co, this.mats);
+    const colR = Math.max(4.2, co.ell1);
+    this.bagExitRadius = Math.max(colR + 2.8, co.lTotal);
+    this.bagExitSkyMat = new THREE.ShaderMaterial({
+      vertexShader: BAG_EXIT_SKY_VS,
+      fragmentShader: BAG_EXIT_SKY_FS,
+      uniforms: {
+        uOuterCube: { value: null },
+        uCamPos: { value: new THREE.Vector3() },
+        uExitRadius: { value: this.bagExitRadius },
+      },
+      side: THREE.BackSide,
+      toneMapped: true,
+    });
+    const exitSkyMesh = sc.getObjectByName('bag-exit-sky');
+    if (exitSkyMesh instanceof THREE.Mesh) {
+      if (exitSkyMesh.material instanceof THREE.Material) exitSkyMesh.material.dispose();
+      exitSkyMesh.material = this.bagExitSkyMat;
+    }
+    this.bagScene = sc;
     this.bagSig = sig;
-    this.cubeSig = ''; // recapture Bag cubemap!
     return this.bagScene;
   }
 
@@ -1219,21 +1270,12 @@ export class LocalSurgeryRenderer {
       this.cubeCam.position.copy(sp.center);
       this.cubeCam.update(this.renderer, this.extScene);
 
-      // 2. Capture inner destination environment (if distinct from outer!)
-      if (sp.ownsInnerRT) {
-        if (sp.mode === 2) {
-          // Bag of Gold -> capture inside the real 3D 12-Pillar Golden Rotunda!
-          const bagSc = this.ensureBagScene(world);
-          this.cubeCam.renderTarget = sp.innerRT;
-          this.cubeCam.position.set(0, 0, 0);
-          this.cubeCam.update(this.renderer, bagSc);
-        } else {
-          // Wormhole -> capture exterior park at opposite mouth center!
-          this.skyMesh.position.copy(sp.innerCapturePos);
-          this.cubeCam.renderTarget = sp.innerRT;
-          this.cubeCam.position.copy(sp.innerCapturePos);
-          this.cubeCam.update(this.renderer, this.extScene);
-        }
+      // 2. Capture inner destination environment (Wormhole opposite mouth; Bag renders live via bagPortalRT!)
+      if (sp.ownsInnerRT && sp.mode !== 2) {
+        this.skyMesh.position.copy(sp.innerCapturePos);
+        this.cubeCam.renderTarget = sp.innerRT;
+        this.cubeCam.position.copy(sp.innerCapturePos);
+        this.cubeCam.update(this.renderer, this.extScene);
       }
     }
 
@@ -1268,14 +1310,25 @@ export class LocalSurgeryRenderer {
       const isBag = anomalyId.includes('bag');
 
       if (isBag) {
+        // Ensure exterior park & Bag outer cubemap are up to date so the 360° open exit horizon shows the real park!
+        this.ensureSceneBuilt(world, currentSheet);
+        this.syncMarkers(state.markers);
+        this.ensureCubeMaps(world, lookId, currentSheet, state.markers.length);
+
         const bagSc = this.ensureBagScene(world);
         const co = kind === 'arboretum' ? world.arbBag.coeffs : world.bag.coeffs;
-        const hallR = Math.max(5.0, co.bellyR * 1.68);
+        const spBag = this.spherePortals.find((sp) => sp.mode === 2);
         const u = basis.u;
-        // Map ell in [0, L_total] cleanly inside the 3D Rotunda (ell1 aligns with the 12-column ring!)
-        const radialScale = hallR / Math.max(1, co.ell1);
-        const r3d = Math.min(hallR + 1.85, basis.ell * radialScale);
+        // Exact 1:1 smooth proper radial coordinate (0 at center astrolabe -> bagExitRadius at golden exit ring — ZERO clamping!)
+        const frac = Math.max(0, Math.min(1, basis.ell / Math.max(1e-4, co.lTotal)));
+        const r3d = frac * this.bagExitRadius;
         const pos = new THREE.Vector3(u[0] * r3d, u[1] * r3d, u[2] * r3d);
+
+        if (this.bagExitSkyMat && spBag) {
+          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRT.texture;
+          this.bagExitSkyMat.uniforms.uCamPos.value.copy(pos);
+          this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
+        }
 
         const toVec = (vEll: number, vPerp: Vec3) =>
           new THREE.Vector3(
@@ -1378,15 +1431,64 @@ export class LocalSurgeryRenderer {
     const camR = new THREE.Vector3(basis.extRight[0], basis.extRight[1], basis.extRight[2]);
     const camU = new THREE.Vector3(basis.extUp[0], basis.extUp[1], basis.extUp[2]);
     const camB = new THREE.Vector3(-basis.extFwd[0], -basis.extFwd[1], -basis.extFwd[2]);
+
+    // Tighten near plane right before crossing any spherical portal surface so the front cap never clips!
+    let minSphereClearance = Infinity;
+    for (const sp of this.spherePortals) {
+      const clear = camPos.distanceTo(sp.center) - sp.radius;
+      if (clear < minSphereClearance) minSphereClearance = clear;
+    }
+    if (minSphereClearance < 0.55) {
+      this.mainCam.near = Math.max(0.008, Math.min(0.06, minSphereClearance * 0.35));
+      this.mainCam.updateProjectionMatrix();
+    }
+
     const isMainMirrored = setCameraFromBasis(this.mainCam, camPos, camR, camU, camB);
 
     for (const sp of this.spherePortals) {
       sp.mat.uniforms.uCamPos.value.copy(camPos);
+      if (sp.mode === 2) {
+        sp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
+      }
     }
 
     // Frustum culling: render ONLY active flat portals actually inside the camera frustum!
     _projScreen.multiplyMatrices(this.mainCam.projectionMatrix, this.mainCam.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreen);
+
+    // Live entry-matched portal pass for Bag of Gold sphere (seamless walk-in with zero jump!)
+    const spBag = this.spherePortals.find((sp) => sp.mode === 2);
+    if (spBag) {
+      _sphere.set(spBag.center, spBag.radius + 0.25);
+      if (_frustum.intersectsSphere(_sphere)) {
+        const bagSc = this.ensureBagScene(world);
+        const dirA = _v0.subVectors(camPos, spBag.center);
+        const d = dirA.length();
+        if (d > 1e-4) dirA.multiplyScalar(1 / d);
+        else dirA.set(0, 0, 1);
+        const approachOffset = Math.max(0, d - spBag.radius);
+        // At d -> spBag.radius (entry!), bagCamPos -> dirA * bagExitRadius == exact interior entry position!
+        const bagCamPos = dirA.clone().multiplyScalar(this.bagExitRadius + approachOffset);
+
+        if (this.bagExitSkyMat) {
+          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRT.texture;
+          this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
+          this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
+        }
+
+        this.portalCam.fov = fov;
+        this.portalCam.aspect = aspect;
+        this.portalCam.near = 0.05;
+        this.portalCam.far = 175;
+        this.portalCam.updateProjectionMatrix();
+        setCameraFromBasis(this.portalCam, bagCamPos, camR, camU, camB);
+
+        this.renderer.setRenderTarget(this.bagPortalRT);
+        this.renderer.clear();
+        this.renderer.render(bagSc, this.portalCam);
+        spBag.mat.uniforms.uBagTex.value = this.bagPortalRT.texture;
+      }
+    }
 
     // Sort visible portals by distance so nearest portals always get RT slots first
     const visiblePortals: Array<{ fp: FlatPortalSpec; dist: number; sideSign: 1 | -1 }> = [];
@@ -1479,7 +1581,9 @@ export class LocalSurgeryRenderer {
     this.clearWorld();
     if (this.bagScene) {
       disposeGroupGeometries(this.bagScene);
+      this.bagExitSkyMat?.dispose();
       this.bagScene = null;
+      this.bagExitSkyMat = null;
     }
     if (this.throatScene) {
       disposeGroupGeometries(this.throatScene);
@@ -1495,6 +1599,7 @@ export class LocalSurgeryRenderer {
     this.blitQuad.geometry.dispose();
     this.blitMat.dispose();
     for (const rt of this.portalRTs) rt.dispose();
+    this.bagPortalRT.dispose();
     this.mirrorRT.dispose();
     this.mats.dispose();
     this.renderer.dispose();

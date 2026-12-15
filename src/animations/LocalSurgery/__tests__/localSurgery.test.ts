@@ -31,6 +31,8 @@ import {
 } from '../math/rayFan';
 import { LocalSurgeryWorld } from '../math/worldEngine';
 import {
+  BAG_EXIT_SKY_FS,
+  BAG_SPHERE_FS,
   MIRROR_BLIT_FS,
   PORTAL_WINDOW_FS,
   SKY_DOME_FS,
@@ -1002,6 +1004,8 @@ describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
       ['SKY_DOME_FS', SKY_DOME_FS],
       ['PORTAL_WINDOW_FS', PORTAL_WINDOW_FS],
       ['SPHERE_PORTAL_FS', SPHERE_PORTAL_FS],
+      ['BAG_SPHERE_FS', BAG_SPHERE_FS],
+      ['BAG_EXIT_SKY_FS', BAG_EXIT_SKY_FS],
       ['MIRROR_BLIT_FS', MIRROR_BLIT_FS],
       ['THROAT_CAP_FS', THROAT_CAP_FS],
     ];

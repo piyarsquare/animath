@@ -951,135 +951,149 @@ export function buildScrewCloisterWorld(
 }
 
 /**
- * Build the real 3D 12-Pillar Vaulted Golden Rotunda for the Wheeler Bag of Gold!
- * Centered at (0, 0, 0) where camera eye-level sits at y = 0 (floor at y = -1.56).
- * Rendered both for the Bag's CubeCamera (viewed from outside the 3 m orb) AND directly
- * when the walker steps inside the Bag of Gold!
+ * Build the real 3D 12-Pillar Open-Horizon Golden Rotunda for the Wheeler Bag of Gold!
+ * Uses exact 1:1 proper radial coordinates (`r = ell in [0, co.lTotal]`):
+ *   - Center (`r = 0`): Compass Rose medallion & hovering gilded celestial astrolabe
+ *   - Belly (`r = co.ell1 ~ 5.5 m`): 12 fluted cream-marble & gold columns carrying
+ *     a gilded entablature, warm sconces, and soaring vaulted dome + sunlit sky oculus
+ *   - Ambulatory (`co.ell1 .. co.lTotal`): 100% open sunlit colonnade with radiating
+ *     golden floor paths leading out to a gilded Exit Threshold Ring at `r = co.lTotal`
+ *   - Exterior Horizon (`r = co.lTotal + 0.35 m`): 360° open BackSide sky-portal shell
+ *     (`name = 'bag-exit-sky'`) showing the real sunlit exterior park in every direction
+ *     so visitors always see their way out and step smoothly back into flat R^3!
  */
 export function buildBagInteriorScene(
   co: BagProfileCoeffs,
   mats: SurgeryMaterials,
 ): THREE.Scene {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x28211b);
+  scene.background = new THREE.Color(0xc8dcf0);
 
-  const hemi = new THREE.HemisphereLight(0xfff0d4, 0x5c432a, 1.35);
+  const hemi = new THREE.HemisphereLight(0xf6f0e4, 0x8e7960, 1.35);
   scene.add(hemi);
-  const oculusLight = new THREE.PointLight(0xffe7b8, 38, 30, 1.2);
-  oculusLight.position.set(0, 6.8, 0);
+  const sun = new THREE.DirectionalLight(0xfff1d6, 1.45);
+  sun.position.set(14, 24, 16);
+  scene.add(sun);
+  const oculusLight = new THREE.PointLight(0xffe9be, 26, 28, 1.2);
+  oculusLight.position.set(0, 6.4, 0);
   scene.add(oculusLight);
-  const warmFill = new THREE.PointLight(0xffb454, 18, 26, 1.3);
-  warmFill.position.set(0, 1.2, 0);
-  scene.add(warmFill);
 
   const floorY = -1.56;
-  // Scale the physical rotunda dramatically with bellyR (default ~6.2 m colonnade radius = 12.4 m hall!)
-  const hallR = Math.max(5.0, co.bellyR * 1.68);
-  const domeH = hallR * 1.18;
+  const colR = Math.max(4.2, co.ell1);
+  const exitR = Math.max(colR + 2.8, co.lTotal);
+  const colH = Math.max(5.2, colR * 1.02);
 
-  // Grand circular marble floor + inlaid compass & gold rings
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(hallR + 4.0, 48), mats.pavingSheet0);
+  // Grand sunlit circular marble floor extending smoothly all the way to the Exit Threshold Ring!
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(exitR + 0.12, 64), mats.pavingSheet0);
   floor.rotation.x = -Math.PI * 0.5;
   floor.position.y = floorY;
   scene.add(floor);
 
-  const compass = new THREE.Mesh(new THREE.CircleGeometry(2.2, 36), mats.compassRose);
+  const compass = new THREE.Mesh(new THREE.CircleGeometry(2.15, 40), mats.compassRose);
   compass.rotation.x = -Math.PI * 0.5;
   compass.position.y = floorY + 0.015;
   scene.add(compass);
 
-  for (const rFrac of [0.55, 0.96]) {
-    const inlay = new THREE.Mesh(
-      new THREE.RingGeometry(hallR * rFrac - 0.14, hallR * rFrac + 0.14, 48),
-      mats.gildedGold,
-    );
+  // Concentric golden marble rings: inner plaza, colonnade ring, and glowing Exit Threshold Ring!
+  for (const [rRing, halfW, ringMat] of [
+    [colR * 0.56, 0.12, mats.gildedGold],
+    [colR, 0.16, mats.gildedGold],
+    [exitR - 0.16, 0.18, mats.sconceGlow],
+  ] as const) {
+    const inlay = new THREE.Mesh(new THREE.RingGeometry(rRing - halfW, rRing + halfW, 64), ringMat);
     inlay.rotation.x = -Math.PI * 0.5;
     inlay.position.y = floorY + 0.018;
     scene.add(inlay);
   }
 
-  // 12 tall fluted cream-marble & gold columns offset by HALF A BAY (15 deg)
-  // so straight North/South/East/West sightlines open cleanly through grand colonnade bays!
-  const colH = domeH * 0.62;
-  for (let i = 0; i < 12; i++) {
-    const a = ((i + 0.5) / 12) * Math.PI * 2;
-    const cx = Math.cos(a) * hallR;
-    const cz = Math.sin(a) * hallR;
-    addCyl(scene, 0.44, 0.50, 0.42, 16, cx, floorY + 0.21, cz, mats.warmStone);
-    addCyl(scene, 0.30, 0.34, colH, 16, cx, floorY + 0.42 + colH * 0.5, cz, mats.creamMarble);
-    addCyl(scene, 0.46, 0.34, 0.36, 16, cx, floorY + 0.42 + colH + 0.18, cz, mats.gildedGold);
-
-    // Warm glowing amber sconce torch on each column
-    const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 10), mats.sconceGlow);
-    sconce.position.set(Math.cos(a) * (hallR - 0.56), 0.75, Math.sin(a) * (hallR - 0.56));
-    scene.add(sconce);
-
-    // Rich jewel-toned ceramic alcove arches between columns behind the colonnade
-    const midA = (i / 12) * Math.PI * 2;
-    const alcoveMat = i % 2 === 0 ? mats.cobaltCeramic : mats.jadeStone;
-    const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.1, colH * 0.72), alcoveMat);
-    const pr = hallR + 1.85;
-    panel.position.set(Math.cos(midA) * pr, floorY + colH * 0.44, Math.sin(midA) * pr);
-    panel.lookAt(0, floorY + colH * 0.44, 0);
-    scene.add(panel);
+  // 8 radiating golden walkway carpets guiding visitors straight between center & the open exit arches!
+  const spokeLen = exitR - 2.4;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const spoke = new THREE.Mesh(new THREE.PlaneGeometry(0.46, spokeLen), mats.terracotta);
+    spoke.rotation.x = -Math.PI * 0.5;
+    spoke.rotation.z = -a;
+    spoke.position.set(Math.sin(a) * (2.25 + spokeLen * 0.5), floorY + 0.012, Math.cos(a) * (2.25 + spokeLen * 0.5));
+    scene.add(spoke);
   }
 
-  // Circular entablature ring + coffered vaulted rotunda dome with bright sunlit oculus!
-  const corniceY = floorY + 0.42 + colH + 0.36;
-  const entab = new THREE.Mesh(new THREE.TorusGeometry(hallR, 0.42, 12, 48), mats.gildedGold);
+  // 12 tall fluted cream-marble & gold columns offset by HALF A BAY (15 deg)
+  // so straight North/South/East/West sightlines open cleanly through grand colonnade bays!
+  for (let i = 0; i < 12; i++) {
+    const a = ((i + 0.5) / 12) * Math.PI * 2;
+    const cx = Math.cos(a) * colR;
+    const cz = Math.sin(a) * colR;
+    addCyl(scene, 0.44, 0.50, 0.42, 16, cx, floorY + 0.21, cz, mats.warmStone);
+    addCyl(scene, 0.28, 0.32, colH, 16, cx, floorY + 0.42 + colH * 0.5, cz, mats.creamMarble);
+    addCyl(scene, 0.44, 0.32, 0.34, 16, cx, floorY + 0.42 + colH + 0.17, cz, mats.gildedGold);
+
+    // Warm glowing amber sconce torch on each column
+    const sconce = new THREE.Mesh(new THREE.SphereGeometry(0.20, 12, 10), mats.sconceGlow);
+    sconce.position.set(Math.cos(a) * (colR - 0.52), 0.72, Math.sin(a) * (colR - 0.52));
+    scene.add(sconce);
+
+    // Slender outer bronze exit-archway pillars at r = exitR - 0.14 framing the 360° sunlit park view!
+    const ex = Math.cos(a) * (exitR - 0.14);
+    const ez = Math.sin(a) * (exitR - 0.14);
+    addCyl(scene, 0.11, 0.14, 3.3, 10, ex, floorY + 1.65, ez, mats.bronze);
+    addCyl(scene, 0.18, 0.14, 0.14, 10, ex, floorY + 3.35, ez, mats.gildedGold);
+  }
+
+  // Slender gilded outer threshold crown ring connecting the 12 exit archway posts
+  const exitCrown = new THREE.Mesh(new THREE.TorusGeometry(exitR - 0.14, 0.08, 10, 64), mats.gildedGold);
+  exitCrown.rotation.x = Math.PI * 0.5;
+  exitCrown.position.y = floorY + 3.42;
+  scene.add(exitCrown);
+
+  // Circular entablature ring + vaulted rotunda dome with bright sunlit oculus directly above the colonnade!
+  const corniceY = floorY + 0.42 + colH + 0.34;
+  const entab = new THREE.Mesh(new THREE.TorusGeometry(colR, 0.36, 12, 56), mats.gildedGold);
   entab.rotation.x = Math.PI * 0.5;
   entab.position.y = corniceY;
   scene.add(entab);
 
-  // Outer drum wall behind the colonnade (with cobalt/jade ceramic panels)
-  const drum = new THREE.Mesh(
-    new THREE.CylinderGeometry(hallR + 2.2, hallR + 2.2, colH + 1.2, 36, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0x3b3026, roughness: 0.72, metalness: 0.08, side: THREE.BackSide }),
-  );
-  drum.position.y = floorY + (colH + 1.2) * 0.5;
-  scene.add(drum);
-
-  // Vaulted dome hemisphere (BackSide so visible from inside, leaving top oculus open!)
+  // Vaulted dome hemisphere (DoubleSide so visible cleanly both from inside the hall AND when approaching from outside!)
   const domeMat = new THREE.MeshStandardMaterial({
-    color: 0xd8c5a0,
-    roughness: 0.65,
-    metalness: 0.12,
-    side: THREE.BackSide,
+    color: 0xe6d6b8,
+    roughness: 0.62,
+    metalness: 0.10,
+    side: THREE.DoubleSide,
   });
   const dome = new THREE.Mesh(
-    new THREE.SphereGeometry(hallR + 0.3, 32, 16, 0, Math.PI * 2, 0.34, Math.PI * 0.5 - 0.34),
+    new THREE.SphereGeometry(colR + 0.2, 36, 16, 0, Math.PI * 2, 0.36, Math.PI * 0.5 - 0.36),
     domeMat,
   );
   dome.position.y = corniceY;
   scene.add(dome);
 
-  // Bright azure sunlit oculus cap at the apex of the dome
-  const oculusMat = new THREE.MeshBasicMaterial({ color: 0x9fd0ff, side: THREE.DoubleSide });
-  const oculus = new THREE.Mesh(new THREE.CircleGeometry((hallR + 0.3) * Math.sin(0.36), 32), oculusMat);
-  oculus.rotation.x = Math.PI * 0.5;
-  oculus.position.y = corniceY + (hallR + 0.3) * Math.cos(0.35);
-  scene.add(oculus);
-
+  // Bright azure sunlit oculus ring at the apex of the dome
   const oculusRim = new THREE.Mesh(
-    new THREE.TorusGeometry((hallR + 0.3) * Math.sin(0.35), 0.16, 10, 36),
+    new THREE.TorusGeometry((colR + 0.2) * Math.sin(0.36), 0.16, 10, 40),
     mats.gildedGold,
   );
   oculusRim.rotation.x = Math.PI * 0.5;
-  oculusRim.position.y = corniceY + (hallR + 0.3) * Math.cos(0.35);
+  oculusRim.position.y = corniceY + (colR + 0.2) * Math.cos(0.36);
   scene.add(oculusRim);
 
-  // Center suspended gilded celestial astrolabe right above ell = 0 (at y = +2.35 so sightlines stay wide open!)
+  // Center suspended gilded celestial astrolabe floating majestically above ell = 0
   const astro = new THREE.Group();
   astro.position.set(0, 2.35, 0);
-  const ar1 = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.06, 12, 36), mats.gildedGold);
+  const ar1 = new THREE.Mesh(new THREE.TorusGeometry(1.12, 0.06, 12, 36), mats.gildedGold);
   ar1.rotation.set(0.5, 0.2, 0.3);
   astro.add(ar1);
-  const ar2 = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.05, 12, 32), mats.bronze);
+  const ar2 = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.05, 12, 32), mats.bronze);
   ar2.rotation.set(-0.7, 0.9, 0.4);
   astro.add(ar2);
   const core = new THREE.Mesh(new THREE.SphereGeometry(0.24, 16, 14), mats.sconceGlow);
   astro.add(core);
   scene.add(astro);
+
+  // 360° Open Exterior Park Horizon Sphere (`BackSide` -> invisible from outside looking in,
+  // crystal-clear live exterior park from anywhere inside looking out!)
+  const exitSkyMat = new THREE.MeshBasicMaterial({ color: 0xbad4ee, side: THREE.BackSide });
+  const exitSky = new THREE.Mesh(new THREE.SphereGeometry(exitR + 0.35, 48, 32), exitSkyMat);
+  exitSky.name = 'bag-exit-sky';
+  scene.add(exitSky);
 
   return scene;
 }
