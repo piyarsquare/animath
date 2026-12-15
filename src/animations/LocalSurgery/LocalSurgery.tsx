@@ -52,6 +52,10 @@ const DPR_CAPS: Record<0 | 1 | 2 | 3, number> = {
 };
 
 const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
+  { value: 'arboretum', label: 'Portal Arboretum (4 Specimens)' },
+  { value: 'twin-hoops', label: 'Non-Abelian Twin Hoops (S₃)' },
+  { value: 'saddle-pillar', label: 'Hyperbolic Saddle Pillar (450°)' },
+  { value: 'quarter-turn', label: 'Quarter-Turn Wall-Walk (90° Roll)' },
   { value: 'wormhole', label: 'Mirror Wormhole (S² ×̃ S¹)' },
   { value: 'flat-mirror', label: 'Flat Mirror Doorway (Zero Lensing)' },
   { value: 'rp3', label: 'ℝP³ Antipodal Sphere' },
@@ -85,8 +89,9 @@ export default function LocalSurgery() {
   const bootRing = pStr(boot, 'ring', '');
   const bootPMode = pStr(boot, 'pmode', '');
 
+  // Default to the Portal Arboretum when no ?anomaly= query param is specified (or honor URL param)
   const [anomalyKind, setAnomalyKind] = useState<AnomalyKind>(() =>
-    VALID_ANOMALIES.has(bootAnomaly) ? (bootAnomaly as AnomalyKind) : 'wormhole');
+    VALID_ANOMALIES.has(bootAnomaly) ? (bootAnomaly as AnomalyKind) : 'arboretum');
 
   const [gluing, setGluing] = useState<WormholeGluing>(() =>
     bootGluing === 'orientable' ? 'orientable' : 'non-orientable');
@@ -113,7 +118,6 @@ export default function LocalSurgery() {
 
   const [lengthFactor, setLengthFactor] = useState<number>(() => LENS_PRESETS[initPreset].lengthFactor);
 
-  // Bigger-Inside Bag of Gold controls
   const [bagBulge, setBagBulge] = useState<number>(() => {
     const b = pNum(boot, 'bulge', NaN);
     return Number.isFinite(b) ? Math.max(1.6, Math.min(3.2, b)) : 2.4;
@@ -123,21 +127,20 @@ export default function LocalSurgery() {
     return Number.isFinite(nr) ? Math.max(0.65, Math.min(0.88, nr)) : 0.82;
   });
 
-  // Pillar controls
   const [pillarMode, setPillarMode] = useState<PillarMode>(() =>
     bootPMode === 'cosmic-string' || bootPMode === 'string' ? 'cosmic-string' : 'branch');
   const [deficitDeg, setDeficitDeg] = useState<number>(() => {
     const d = pNum(boot, 'deficit', NaN);
     return Number.isFinite(d) ? Math.max(20, Math.min(120, d)) : 90;
   });
-
-  // Screw Dislocation Burgers story height H
+  const [excessDeg, setExcessDeg] = useState<number>(() => {
+    const e = pNum(boot, 'excess', NaN);
+    return Number.isFinite(e) ? Math.max(30, Math.min(180, e)) : 90;
+  });
   const [burgersH, setBurgersH] = useState<number>(() => {
     const h = pNum(boot, 'burgers', NaN);
     return Number.isFinite(h) ? Math.max(2.8, Math.min(4.8, h)) : 3.8;
   });
-
-  // Scale-Shift Portal similarity ratio lambda
   const [scaleFactor, setScaleFactor] = useState<number>(() => {
     const sc = pNum(boot, 'scale', NaN);
     return Number.isFinite(sc) ? Math.max(1.5, Math.min(3.0, sc)) : 2.0;
@@ -149,7 +152,7 @@ export default function LocalSurgery() {
     bootLook === 'golden' || bootLook === 'twilight' || bootLook === 'afternoon' ? bootLook : 'afternoon');
   const [lensMm, setLensMm] = useState<number>(() => {
     const v = pNum(boot, 'lens', NaN);
-    return Number.isFinite(v) ? Math.max(20, Math.min(65, v)) : 28;
+    return Number.isFinite(v) ? Math.max(20, Math.min(65, v)) : 26;
   });
   const [grounded, setGrounded] = useState<boolean>(true);
   const [moveSpeed, setMoveSpeed] = usePersistentState(pk('speed'), 4.2);
@@ -161,7 +164,7 @@ export default function LocalSurgery() {
   const [autoQuality, setAutoQuality] = useState<0 | 1 | 2 | 3>(() => (phone ? 1 : 2));
   const resolvedQuality: 0 | 1 | 2 | 3 = qualitySetting === 'auto' ? autoQuality : qualitySetting;
 
-  // World engine (pure TS geodesic + chart-transition simulation core)
+  // World engine
   const worldRef = useRef<LocalSurgeryWorld | null>(null);
   if (!worldRef.current) {
     const initCfg = wormholeConfigForMode({ pavilionWalls, waistRatio, lengthFactor, gluing });
@@ -169,6 +172,7 @@ export default function LocalSurgery() {
     w.updateRP3(rp3ConfigForMode({ pavilionWalls: false, waistRatio, lengthFactor }));
     w.updateBag({ bulgeFactor: bagBulge, neckRatio: bagNeckRatio });
     w.updatePillar({ mode: pillarMode, deficitDeg });
+    w.updateSaddlePillar({ excessDeg });
     w.updateScrew({ burgersH });
     w.updateScalePortal({ scaleFactor });
     w.updateFlatMirror({ gluing });
@@ -189,9 +193,7 @@ export default function LocalSurgery() {
         Number.isFinite(bpitch) ? bpitch : 0,
       );
     }
-    if (pStr(boot, 'marker', '') === '1') {
-      w.dropMarker();
-    }
+    if (pStr(boot, 'marker', '') === '1') w.dropMarker();
     worldRef.current = w;
   }
 
@@ -257,6 +259,13 @@ export default function LocalSurgery() {
   useEffect(() => {
     const w = worldRef.current;
     if (!w) return;
+    w.updateSaddlePillar({ excessDeg });
+    refreshDiagnostics();
+  }, [excessDeg, refreshDiagnostics]);
+
+  useEffect(() => {
+    const w = worldRef.current;
+    if (!w) return;
     w.updateScrew({ burgersH });
     refreshDiagnostics();
   }, [burgersH, refreshDiagnostics]);
@@ -286,9 +295,7 @@ export default function LocalSurgery() {
   }, [refreshDiagnostics]);
 
   const handleDropMarker = useCallback(() => {
-    const w = worldRef.current;
-    if (!w) return;
-    w.dropMarker();
+    worldRef.current?.dropMarker();
     refreshDiagnostics();
   }, [refreshDiagnostics]);
 
@@ -328,10 +335,7 @@ export default function LocalSurgery() {
         return;
       }
       const k = keyMap[e.code];
-      if (k) {
-        e.preventDefault();
-        keysRef.current[k] = true;
-      }
+      if (k) { e.preventDefault(); keysRef.current[k] = true; }
     };
     const onUp = (e: KeyboardEvent) => {
       const k = keyMap[e.code];
@@ -465,6 +469,7 @@ export default function LocalSurgery() {
       uniforms.uQuality.value = qualityRef.current;
 
       uniforms.uInThroat.value = basis.inThroat ? 1 : 0;
+      uniforms.uThroatMode.value = state.chart.kind === 'throat' && state.chart.anomalyId.includes('bag') ? 1.0 : 0.0;
       uniforms.uCamPos.value.set(basis.pos[0], basis.pos[1], basis.pos[2]);
       uniforms.uCamRight.value.set(basis.extRight[0], basis.extRight[1], basis.extRight[2]);
       uniforms.uCamUp.value.set(basis.extUp[0], basis.extUp[1], basis.extUp[2]);
@@ -479,7 +484,6 @@ export default function LocalSurgery() {
       uniforms.uThFwdEll.value = basis.thFwdEll;
       uniforms.uThFwdPerp.value.set(basis.thFwdPerp[0], basis.thFwdPerp[1], basis.thFwdPerp[2]);
 
-      // Push active anomaly uniforms
       uniforms.uPavilionWalls.value = 0.0;
       uniforms.uCamSheet.value = 0.0;
 
@@ -545,13 +549,47 @@ export default function LocalSurgery() {
         uniforms.uDoorB.value.set(sp.zB, sp.halfWA / lam, sp.heightA / lam);
         uniforms.uDoorScale.value = lam;
         uniforms.uDoorMirror.value = 1.0;
-      } else {
+      } else if (kind === 'flat-mirror') {
         const fm = world.flatMirror;
         uniforms.uAnomalyKind.value = 8.0;
         uniforms.uDoorA.value.set(fm.zA, fm.halfW, fm.height);
         uniforms.uDoorB.value.set(fm.zB, fm.halfW, fm.height);
         uniforms.uDoorScale.value = 1.0;
         uniforms.uDoorMirror.value = fm.gluing === 'non-orientable' ? -1.0 : 1.0;
+      } else if (kind === 'twin-hoops') {
+        const th = world.twinHoops;
+        uniforms.uAnomalyKind.value = 9.0;
+        uniforms.uRingParams.value.set(th.radius, th.rimWidth, th.centerA[1]);
+        uniforms.uCamSheet.value = state.sheet;
+      } else if (kind === 'saddle-pillar') {
+        const sp = world.saddlePillar;
+        uniforms.uAnomalyKind.value = 10.0;
+        uniforms.uPillarCore.value = sp.coreRadius;
+        uniforms.uDeficitRad.value = (sp.excessDeg * Math.PI) / 180;
+        uniforms.uCamSheet.value = state.sheet;
+      } else if (kind === 'quarter-turn') {
+        uniforms.uAnomalyKind.value = 11.0;
+      } else {
+        // Portal Arboretum (12): SW Hoop + SE Mirror Doorway + NW RP^3 Sphere + NE Bag of Gold!
+        const arb = world.arboretum;
+        const rpCo = world.arbRp3.coeffs;
+        const bgCo = world.arbBag.coeffs;
+        uniforms.uAnomalyKind.value = 12.0;
+        uniforms.uMouthA.value.set(arb.rp3Center[0], arb.rp3Center[1], arb.rp3Center[2]);
+        uniforms.uMouthB.value.set(arb.bagCenter[0], arb.bagCenter[1], arb.bagCenter[2]);
+        uniforms.uROut.value = arb.sphereRadius;
+        uniforms.uRMin.value = rpCo.rMin;
+        uniforms.uHalfL.value = rpCo.halfLength;
+        uniforms.uPolyABC.value.set(rpCo.a, rpCo.b, rpCo.c);
+        uniforms.uGluing.value.set(-1, -1, -1);
+        uniforms.uBagParams.value.set(bgCo.bellyR, bgCo.rNeck, bgCo.ell1, bgCo.lCap);
+        uniforms.uBagParams2.value.set(bgCo.ell2, bgCo.lOut, bgCo.lTotal, bgCo.dR);
+        uniforms.uRingParams.value.set(arb.ringRadius, arb.ringRimWidth, arb.ringCenter[1]);
+        uniforms.uDoorA.value.set(arb.doorZA, arb.doorHalfW, arb.doorHeight);
+        uniforms.uDoorB.value.set(arb.doorZB, arb.doorHalfW, arb.doorHeight);
+        uniforms.uDoorScale.value = 1.0;
+        uniforms.uDoorMirror.value = -1.0;
+        uniforms.uCamSheet.value = state.sheet;
       }
 
       uniforms.uShowCritRing.value = showCritRingRef.current ? 1 : 0;
@@ -571,6 +609,7 @@ export default function LocalSurgery() {
         uniforms.uMarkerPos.value[i].set(m.pos[0], m.pos[1], m.pos[2]);
         uniforms.uMarkerFwd.value[i].set(m.fwd[0], m.fwd[1], m.fwd[2]);
         uniforms.uMarkerRight.value[i].set(m.right[0], m.right[1], m.right[2]);
+        uniforms.uMarkerUp.value[i].set(m.up[0], m.up[1], m.up[2]);
         uniforms.uMarkerSheet.value[i] = m.sheet;
         uniforms.uMarkerScale.value[i] = m.scale;
       }
@@ -689,6 +728,48 @@ export default function LocalSurgery() {
         options={ANOMALY_OPTIONS}
       />
 
+      {anomalyKind === 'arboretum' && (
+        <>
+          <Checkbox
+            label="Photon / neck rings on spheres"
+            checked={showCritRing}
+            onChange={setShowCritRing}
+          />
+          <Note>
+            Four localized surgeries sharing one flat courtyard: <strong>SW Bronze Hoop</strong> (Sheet 2), <strong>SE Mirror Doorway</strong> (det −1), <strong>NW ℝP³ Sphere</strong> (upside down), and <strong>NE Bag of Gold</strong> (12-pillar rotunda). Walk between them and combine their effects!
+          </Note>
+        </>
+      )}
+
+      {anomalyKind === 'twin-hoops' && (
+        <Note>
+          <strong>Non-abelian S₃ cover (AB ≠ BA):</strong> Gold Hoop A swaps <strong>Sheet 1 ↔ 2</strong>; Silver Hoop B swaps <strong>Sheet 2 ↔ 3</strong>. Notice Silver Hoop B looks completely empty from Sheet 1 — step through Gold Hoop A onto Sheet 2 and watch Silver Hoop B wake up as a window into <strong>Sheet 3 (Crimson Observatory)</strong>!
+        </Note>
+      )}
+
+      {anomalyKind === 'saddle-pillar' && (
+        <>
+          <Slider
+            label="Excess angle (+E)"
+            value={excessDeg}
+            min={30}
+            max={180}
+            step={15}
+            onChange={setExcessDeg}
+            format={(v) => `+${Math.round(v)}° (total ${360 + Math.round(v)}°)`}
+          />
+          <Note>
+            Negative-curvature dual of the Cosmic String: an extra <strong>+{excessDeg}°</strong> wedge of flat space is tucked seamlessly behind the marble column, hiding a <strong>5th Jade-Gold Sanctuary Pavilion</strong> inside a {360 + excessDeg}° loop!
+          </Note>
+        </>
+      )}
+
+      {anomalyKind === 'quarter-turn' && (
+        <Note>
+          Four-wall Escher atrium with zero-lensing <strong>90° roll</strong> bronze doorways. Step through to land smoothly on the <strong>Cobalt East Wall</strong> (your earlier <strong>F</strong> markers stick straight out sideways from the wall!); four passes complete a full 360° cycle.
+        </Note>
+      )}
+
       {anomalyKind === 'wormhole' && (
         <>
           <Pills
@@ -728,15 +809,9 @@ export default function LocalSurgery() {
             value={gluing}
             onChange={(v) => setGluing(v as WormholeGluing)}
           />
-          <Checkbox
-            label="Photon sphere ring (b = rₘᵢₙ)"
-            checked={showCritRing}
-            onChange={setShowCritRing}
-          />
+          <Checkbox label="Photon sphere ring (b = rₘᵢₙ)" checked={showCritRing} onChange={setShowCritRing} />
           <Note>
-            {showCritRing
-              ? 'Inside the gold ring, light crosses to the far mouth; outside it, grazing light loops back around the waist.'
-              : `Two mouths connected by a smooth throat (${activeRMin.toFixed(2)} m waist). Walk through to flip left and right.`}
+            Two mouths connected by a smooth throat ({activeRMin.toFixed(2)} m waist). Walk through to flip left and right.
           </Note>
         </>
       )}
@@ -753,7 +828,7 @@ export default function LocalSurgery() {
             onChange={(v) => setGluing(v as WormholeGluing)}
           />
           <Note>
-            Visser thin-shell handle: two freestanding bronze frames with <strong>zero lensing</strong>. Look straight through at the razor-sharp mirrored courtyard, step through to flip left and right, or walk right around the frame.
+            Visser thin-shell handle: two freestanding bronze frames with <strong>zero lensing</strong>. Step through to mirror left and right, or walk around the freestanding frame.
           </Note>
         </>
       )}
@@ -779,13 +854,9 @@ export default function LocalSurgery() {
             onChange={setWaistRatio}
             format={(v) => `${Math.round(v * 100)}% (${(v * NAKED_R_OUT).toFixed(2)} m)`}
           />
-          <Checkbox
-            label="Photon sphere ring (b = rₘᵢₙ)"
-            checked={showCritRing}
-            onChange={setShowCritRing}
-          />
+          <Checkbox label="Photon sphere ring (b = rₘᵢₙ)" checked={showCritRing} onChange={setShowCritRing} />
           <Note>
-            One floating sphere glued antipodally (<strong>G = −Id</strong>, orientable). Walk straight in and emerge from the far side <strong>upside down</strong>; walk through a second time to return upright.
+            One floating sphere glued antipodally (<strong>G = −Id</strong>, orientable). Walk straight in to emerge <strong>upside down</strong>; cross twice to return upright.
           </Note>
         </>
       )}
@@ -810,13 +881,9 @@ export default function LocalSurgery() {
             onChange={setBagNeckRatio}
             format={(v) => `${Math.round(v * 100)}% (${(v * NAKED_R_OUT).toFixed(2)} m)`}
           />
-          <Checkbox
-            label="Neck capture ring (b = rₙₑcₖ)"
-            checked={showCritRing}
-            onChange={setShowCritRing}
-          />
+          <Checkbox label="Neck capture ring (b = rₙₑcₖ)" checked={showCritRing} onChange={setShowCritRing} />
           <Note>
-            A modest 3 m floating sphere outside that swells past its neck into a vaulted 12-pillar rotunda holding <strong>{bagVolRatio.toFixed(0)}× more volume</strong> inside. Walk straight in to explore the dome!
+            A modest 3 m sphere holding a vaulted 12-pillar rotunda with <strong>{bagVolRatio.toFixed(0)}× more volume</strong> inside.
           </Note>
         </>
       )}
@@ -833,14 +900,14 @@ export default function LocalSurgery() {
             format={(v) => `${v.toFixed(1)}× (shrink 1/${v.toFixed(1)})`}
           />
           <Note>
-            Walk through the large South doorway (A) to emerge from the small North doorway (B) <strong>{scaleFactor.toFixed(1)}× smaller</strong> (current scale: <strong>{diag.walkerScale.toFixed(2)}×</strong>). Drop an <strong>F</strong> marker, shrink, walk around, and drop a tiny marker right beside it!
+            Step through Portal A to shrink <strong>{scaleFactor.toFixed(1)}×</strong> (current scale: <strong>{diag.walkerScale.toFixed(2)}×</strong>). Dropped <strong>F</strong> markers remember your scale!
           </Note>
         </>
       )}
 
       {anomalyKind === 'ring' && (
         <Note>
-          Strictly flat space everywhere off the bronze wire (<strong>zero lensing</strong>). Walk <strong>around</strong> the hoop and stay on Sheet 1; step <strong>straight through</strong> the hoop into Sheet 2 (Jade Sanctuary), then turn around and look back through the hoop!
+          Hovering bronze hoop with <strong>zero lensing</strong>. Walk around to stay on Sheet 1; step through into Sheet 2 (Jade Sanctuary).
         </Note>
       )}
 
@@ -856,7 +923,7 @@ export default function LocalSurgery() {
             format={(v) => `${v.toFixed(1)} m / turn`}
           />
           <Note>
-            Strictly flat horizontal gallery around a central well — no stairs, no ramp. Drop a marker (<strong>M</strong>), walk a flat counter-clockwise circle around the column, and look over the railing straight down onto your marker <strong>one story below</strong> (floor {diag.story > 0 ? `+${diag.story}` : diag.story})!
+            Flat multi-story cloister around a central light-well. Drop a marker (<strong>M</strong>), walk a flat CCW circle around the column, and look over the railing straight down onto your marker!
           </Note>
         </>
       )}
@@ -885,8 +952,8 @@ export default function LocalSurgery() {
           )}
           <Note>
             {pillarMode === 'branch'
-              ? 'Strictly flat space around the marble column. Circle it once to cross onto Sheet 2 (different monuments, and Sheet-1 markers vanish); circle a second time to return.'
-              : `Strictly flat space with a ${deficitDeg}° wedge excised behind the column and reglued. Look past the column to see double images of the Clock Tower, or walk around it in ${360 - deficitDeg}°.`}
+              ? 'Circle the marble column once to move onto Sheet 2 (Sheet-1 markers vanish until a second full loop).'
+              : `Excises a ${deficitDeg}° wedge behind the column, producing crisp double images and ±${deficitDeg}° holonomy.`}
           </Note>
         </>
       )}
@@ -914,7 +981,7 @@ export default function LocalSurgery() {
         format={(v) => `${v.toFixed(1)} m/s`}
       />
       <Note>
-        <strong>WASD / Arrows</strong> move, drag to look, <strong>M</strong> drops a chiral <strong>F</strong> marker on the current floor at your current scale &amp; sheet.
+        <strong>WASD / Arrows</strong> move, drag to look, <strong>M</strong> drops a chiral <strong>F</strong> marker on your current floor/wall, sheet, and scale.
       </Note>
     </>
   );
@@ -973,6 +1040,10 @@ export default function LocalSurgery() {
       screwConfig={w.screw}
       scalePortalConfig={w.scalePortal}
       flatMirrorConfig={w.flatMirror}
+      twinHoopsConfig={w.twinHoops}
+      saddlePillarConfig={w.saddlePillar}
+      quarterTurnConfig={w.quarterTurn}
+      arboretumConfig={w.arboretum}
       mouthA={wh.config.mouthACenter}
       mouthB={wh.config.mouthBCenter}
       gluing={gluing}
@@ -993,23 +1064,23 @@ export default function LocalSurgery() {
     { id: 'quality', title: 'Detail', arch: 'quality', node: qualityNode, estHeight: 140 },
   ];
 
-  const stageHint = anomalyKind === 'ring'
-    ? 'Drag to look · WASD walk straight through the bronze hoop into Sheet 2, or around the outside'
-    : anomalyKind === 'screw'
-      ? 'Drag to look · press M to drop a marker, then walk a flat circle around the well to climb a story'
-      : anomalyKind === 'scale-portal'
-        ? 'Drag to look · walk through the large doorway to shrink 2×, then walk back around to compare'
-        : anomalyKind === 'flat-mirror'
-          ? 'Drag to look · step through the bronze frame to mirror left/right with zero lensing'
-          : anomalyKind === 'pillar'
-            ? (pillarMode === 'branch'
-              ? 'Drag to look · WASD walk around the marble column · press M to drop a marker on Sheet 1'
-              : 'Drag to look · WASD walk around the column in fewer than 360° · watch double images behind it')
-            : anomalyKind === 'bag'
-              ? 'Drag to look · WASD walk straight into the 3 m sphere to step inside the vaulted rotunda'
-              : anomalyKind === 'rp3'
-                ? 'Drag to look · WASD walk straight through the sphere to emerge upside down'
-                : 'Drag to look · WASD / arrows walk · press M to drop a marker · walk through the portal';
+  const stageHint = anomalyKind === 'arboretum'
+    ? 'Portal Arboretum · walk freely between SW Hoop, SE Mirror Door, NW ℝP³ Sphere, and NE Bag of Gold'
+    : anomalyKind === 'twin-hoops'
+      ? 'Step through Gold Hoop A (left) to wake up Silver Hoop B (right) into Sheet 3 · AB ≠ BA'
+      : anomalyKind === 'saddle-pillar'
+        ? 'Circle the marble column through 450° to enter the hidden extra wedge and its 5th Sanctuary Pavilion'
+        : anomalyKind === 'quarter-turn'
+          ? 'Step straight through the square bronze doorway to roll 90° onto the Cobalt East Wall'
+          : anomalyKind === 'ring'
+            ? 'Walk straight through the bronze hoop into Sheet 2, or around the outside'
+            : anomalyKind === 'screw'
+              ? 'Drop a marker (M), then walk a flat circle around the well to climb a story without stairs'
+              : anomalyKind === 'scale-portal'
+                ? 'Walk through the large doorway to shrink 2×, then walk back around to compare'
+                : anomalyKind === 'flat-mirror'
+                  ? 'Step through the freestanding bronze frame to mirror left/right with zero lensing'
+                  : 'Drag to look · WASD / arrows walk · press M to drop a marker';
 
   const views: ViewDef[] = [
     {

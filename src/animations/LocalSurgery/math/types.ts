@@ -113,16 +113,18 @@ export interface LocalizedAnomaly {
 /** A persistent chiral marker dropped by the inhabitant in the flat exterior courtyard. */
 export interface PlacedMarker {
   id: number;
-  /** Position in exterior flat R^3 (on the ground plane y = 0). */
+  /** Position in exterior flat R^3 (on the ground/wall plane where placed). */
   pos: Vec3;
-  /** Forward unit direction in flat R^3 (horizontal). */
+  /** Forward unit direction tangent to the placement plane. */
   fwd: Vec3;
-  /** Right unit direction in flat R^3 (encodes the marker's handedness when placed!). */
+  /** Right unit direction tangent to the placement plane (encodes marker handedness!). */
   right: Vec3;
+  /** Outward surface normal where marker stands ([0,1,0] normally; wall normal in Quarter-Turn!). */
+  up: Vec3;
   /** Handedness det([right, up, -fwd]) at the moment the marker was placed. */
   handedness: 1 | -1;
-  /** Sheet index (0 or 1) for branched-cover worlds; always 0 for single-sheet worlds. */
-  sheet: 0 | 1;
+  /** Sheet index (0, 1, or 2) for multi-sheet branched-cover worlds. */
+  sheet: 0 | 1 | 2;
   /** Physical scale multiplier when placed (1.0 normally; 0.125..4.0 in Scale-Shift Portal!). */
   scale: number;
 }
@@ -135,11 +137,12 @@ export interface TrailPoint {
   /** Throat coordinate ell when inside a throat, null in exterior. */
   ell: number | null;
   handedness: 1 | -1;
-  /** Sheet index (0 or 1), inversion, story level, and similarity scale for trail color-coding. */
-  sheet: 0 | 1;
+  /** Sheet index (0, 1, or 2), inversion, story level, similarity scale, and atrium wall side. */
+  sheet: 0 | 1 | 2;
   inverted: boolean;
   story: number;
   scale: number;
+  wallSide: 0 | 1 | 2 | 3;
 }
 
 // ── Lightweight Vec3 & Frame3 helpers (zero allocation hot paths where needed) ──

@@ -655,3 +655,301 @@ describe('Scale-Shift Portal (Sim(3)) & Zero-Lensing Flat Mirror Doorway', () =>
     expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
   });
 });
+
+describe('Non-Abelian Twin Hoops (S_3 Monodromy)', () => {
+  it('yields different worlds for A-then-B (Sheet 3) vs B-then-A (Sheet 2), proving AB != BA', () => {
+    // Path 1: Gold Hoop A (x = -2.15) first -> Sheet 2 (index 1), then Silver Hoop B (x = +2.15) -> Sheet 3 (index 2)!
+    const ab = new LocalSurgeryWorld();
+    ab.setAnomalyKind('twin-hoops', [-2.15, 1.56, 2.4]);
+    expect(ab.diagnostic().sheet).toBe(0);
+
+    // Walk straight North through Gold Hoop A
+    for (let i = 0; i < 60; i++) {
+      ab.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (ab.diagnostic().pos[2] < -1.8) break;
+    }
+    expect(ab.diagnostic().sheet).toBe(1);
+    expect(ab.diagnostic().crossings).toBe(1);
+
+    // Strafe East to align with Silver Hoop B (x = +2.15) at z < 0, then walk South through Hoop B!
+    for (let i = 0; i < 60; i++) {
+      ab.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+      if (ab.diagnostic().pos[0] >= 2.15) break;
+    }
+    for (let i = 0; i < 60; i++) {
+      ab.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (ab.diagnostic().pos[2] > 1.8) break;
+    }
+    expect(ab.diagnostic().sheet).toBe(2); // Sheet 3 Observatory!
+    expect(ab.diagnostic().crossings).toBe(2);
+    expect(ab.diagnostic().frameDet).toBeCloseTo(1, 6);
+
+    // Path 2: Silver Hoop B (x = +2.15) first -> stays Sheet 1 (index 0, transparent!), then Gold Hoop A -> Sheet 2 (index 1)!
+    const ba = new LocalSurgeryWorld();
+    ba.setAnomalyKind('twin-hoops', [2.15, 1.56, 2.4]);
+    for (let i = 0; i < 60; i++) {
+      ba.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (ba.diagnostic().pos[2] < -1.8) break;
+    }
+    expect(ba.diagnostic().sheet).toBe(0); // B acts as identity on Sheet 1!
+    expect(ba.diagnostic().crossings).toBe(0);
+
+    // Strafe West to Gold Hoop A (x = -2.15), walk South through Hoop A -> Sheet 2 (index 1)!
+    for (let i = 0; i < 60; i++) {
+      ba.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+      if (ba.diagnostic().pos[0] <= -2.15) break;
+    }
+    for (let i = 0; i < 60; i++) {
+      ba.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (ba.diagnostic().pos[2] > 1.8) break;
+    }
+    expect(ba.diagnostic().sheet).toBe(1); // Sheet 2 Sanctuary!
+    expect(ba.diagnostic().crossings).toBe(1);
+
+    // Non-commutativity: AB != BA!
+    expect(ab.diagnostic().sheet).not.toBe(ba.diagnostic().sheet);
+  });
+
+  it('wakes Silver Hoop B up in the ray fan only when standing on Sheet 2', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('twin-hoops', [2.15, 1.56, 4.0]);
+    const b0 = world.cameraBasis();
+    const fanSheet1 = traceWorldRayFan(world, b0.pos, b0.extFwd, b0.extRight, 9, 0.2);
+    // On Sheet 1, looking straight through Silver Hoop B sees pure Sheet 1 ('miss')
+    expect(fanSheet1.every((r) => r.outcome === 'miss')).toBe(true);
+
+    // Now cross Gold Hoop A onto Sheet 2, then face Silver Hoop B from South-East
+    world.setAnomalyKind('twin-hoops', [-2.15, 1.56, 2.2]);
+    for (let i = 0; i < 50; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().sheet === 1) break;
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    const fanSheet2 = traceWorldRayFan(world, [2.15, 1.56, 4.0], [0, 0, -1], [1, 0, 0], 9, 0.2);
+    // On Sheet 2, Silver Hoop B wakes up and transmits into Sheet 3 ('deflected')!
+    expect(fanSheet2.some((r) => r.outcome === 'deflected')).toBe(true);
+  });
+});
+
+describe('Hyperbolic Saddle Pillar (360° + E Extra Wedge)', () => {
+  it('enters the hidden extra wedge Chart 1 across the North cut and exits cleanly onto Chart 0 West with det +1', () => {
+    const world = new LocalSurgeryWorld();
+    world.updateSaddlePillar({ excessDeg: 90 });
+    // Start East of the North branch cut (x = +3.2, z = -3.6)
+    world.setAnomalyKind('saddle-pillar', [3.2, 1.56, -3.6]);
+    expect(world.diagnostic().sheet).toBe(0);
+
+    // Walk West across x = 0 at z < 0 -> enters Chart 1 (hidden +90° extra wedge)!
+    let sawHiddenWedge = false;
+    for (let i = 0; i < 80; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().sheet === 1) {
+        sawHiddenWedge = true;
+        break;
+      }
+    }
+    expect(sawHiddenWedge).toBe(true);
+    expect(world.diagnostic().crossings).toBe(1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+
+    // Continue circling CCW around the column through Chart 1's 90° wedge -> exits cleanly onto Chart 0 West!
+    let exitedToChart0 = false;
+    for (let i = 0; i < 160; i++) {
+      const p = world.diagnostic().pos;
+      const b = world.cameraBasis();
+      // CCW tangent vector around the Y-axis column at (x, z) is (z, -x) (increasing theta = atan2(x, z))!
+      const tx = p[2];
+      const tz = -p[0];
+      const fwdDot = tx * b.extFwd[0] + tz * b.extFwd[2];
+      const rightDot = tx * b.extRight[0] + tz * b.extRight[2];
+      const n = Math.hypot(fwdDot, rightDot) || 1;
+      world.step({ dt: 0.025, fwd: fwdDot / n, strafe: rightDot / n, rise: 0, speed: 4.5, grounded: true });
+      if (world.diagnostic().sheet === 0) {
+        exitedToChart0 = true;
+        break;
+      }
+    }
+    expect(exitedToChart0).toBe(true);
+    const final = world.diagnostic();
+    expect(final.crossings).toBe(2);
+    expect(final.holonomyDeg).toBeCloseTo(-90, 4);
+    expect(final.frameDet).toBeCloseTo(1, 6);
+    expect(final.pos[0]).toBeLessThan(0); // Emerged on West side of the column!
+
+    // Ray fan from East-of-column looking North-West should enter Chart 1 ('transmitted')
+    world.setAnomalyKind('saddle-pillar');
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 15, 0.42);
+    expect(fan.some((r) => r.outcome === 'transmitted')).toBe(true);
+  });
+});
+
+describe('Quarter-Turn Wall-Walk Doorway (90° Roll, Order 4)', () => {
+  it('cycles Floor -> East -> Ceiling -> West -> Floor on 4 passes, keeps markers wall-aligned, and reverses cleanly going South', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('quarter-turn');
+    expect(world.diagnostic().wallSide).toBe(0);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+
+    // Drop marker on Wall 0 (Floor, y = -5, up = +Y)
+    const mk0 = world.dropMarker();
+    expect(mk0).not.toBeNull();
+    expect(mk0!.up[1]).toBeCloseTo(1, 6);
+    expect(mk0!.pos[1]).toBeCloseTo(-5, 5);
+
+    const expectedUps: [number, number, number][] = [
+      [-1, 0, 0], // Wall 1 (East wall)
+      [0, -1, 0], // Wall 2 (Ceiling)
+      [1, 0, 0],  // Wall 3 (West wall)
+      [0, 1, 0],  // Wall 0 (Floor restored after 4th pass!)
+    ];
+
+    for (let pass = 0; pass < 4; pass++) {
+      // Position just South of the South doorframe on the current wall and walk North through z = +3.5
+      const prevCrossings = world.diagnostic().crossings;
+      for (let i = 0; i < 120; i++) {
+        world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+        if (world.diagnostic().crossings > prevCrossings) break;
+      }
+      const d = world.diagnostic();
+      expect(d.crossings).toBe(prevCrossings + 1);
+      expect(d.wallSide).toBe((pass + 1) % 4);
+      expect(d.frameDet).toBeCloseTo(1, 6);
+      const st = world.getState();
+      if (st.chart.kind === 'exterior') {
+        expect(st.chart.frame.up[0]).toBeCloseTo(expectedUps[pass][0], 5);
+        expect(st.chart.frame.up[1]).toBeCloseTo(expectedUps[pass][1], 5);
+        expect(st.chart.frame.up[2]).toBeCloseTo(expectedUps[pass][2], 5);
+      }
+
+      if (pass === 0) {
+        // Drop a marker on Wall 1 (East wall, x = +5, up = -X)
+        const mk1 = world.dropMarker();
+        expect(mk1).not.toBeNull();
+        expect(mk1!.up[0]).toBeCloseTo(-1, 6);
+        expect(mk1!.pos[0]).toBeCloseTo(5, 5);
+      }
+
+      // Walk back South around or step backward through the corridor to approach z = +3.5 again:
+      // Wait: after crossing z = +3.5 going North, we are at z = -3.5 going North.
+      // Let's walk straight North all the way, turn around? No — easier: test reverse pass separately,
+      // and for the 4-pass cycle, walk straight South past z = +3.5? No, crossing z = -3.5 South would undo!
+      // Instead, strafe laterally outside the doorframe (|u| > 1.85), walk South to z = +6.0, strafe back to center!
+      for (let i = 0; i < 45; i++) {
+        world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+      }
+      for (let i = 0; i < 100; i++) {
+        world.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+        if (world.diagnostic().pos[2] > 5.8) break;
+      }
+      for (let i = 0; i < 45; i++) {
+        world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+      }
+    }
+
+    // Back on Wall 0 (Floor) after 4 passes — order-4 Z/4 holonomy!
+    expect(world.diagnostic().wallSide).toBe(0);
+    expect(world.diagnostic().crossings).toBe(4);
+
+    // Also verify immediate inverse: step North through z=+3.5 (Wall 0 -> Wall 1), then step straight BACK South through z=-3.5 (Wall 1 -> Wall 0)!
+    const inv = new LocalSurgeryWorld();
+    inv.setAnomalyKind('quarter-turn');
+    for (let i = 0; i < 100; i++) {
+      inv.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+      if (inv.diagnostic().crossings === 1) break;
+    }
+    expect(inv.diagnostic().wallSide).toBe(1);
+    for (let i = 0; i < 50; i++) {
+      inv.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+      if (inv.diagnostic().crossings === 2) break;
+    }
+    expect(inv.diagnostic().wallSide).toBe(0);
+  });
+});
+
+describe('Portal Arboretum (4-Specimen Compositional Courtyard)', () => {
+  it('keeps all 4 specimens strictly disjoint and composes Sheet 2 + RP^3 inversion + Mirror handedness + Bag of Gold', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('arboretum');
+    const cfg = world.arboretum;
+
+    // Verify all 4 specimen centers are widely separated
+    expect(dist3(cfg.ringCenter, cfg.rp3Center)).toBeGreaterThan(cfg.ringRadius + cfg.sphereRadius + 2.0);
+    expect(dist3(cfg.rp3Center, cfg.bagCenter)).toBeGreaterThan(2 * cfg.sphereRadius + 4.0);
+    expect(dist3([cfg.doorCenterX, 1.56, cfg.doorZB], cfg.bagCenter)).toBeGreaterThan(cfg.sphereRadius + 2.0);
+
+    // 1. Walk through SW Bronze Branched Ring (-3.8, 1.56, +3.6) -> Sheet 2!
+    world.setAnomalyKind('arboretum', [-3.8, 1.56, 6.2]);
+    for (let i = 0; i < 80; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+      if (world.diagnostic().sheet === 1) break;
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().inverted).toBe(false);
+    expect(world.diagnostic().handedness).toBe(1);
+
+    // 2. Continue straight North into NW RP^3 Antipodal Sphere (-3.8, 1.56, -3.8) -> upside down AND still Sheet 2!
+    for (let i = 0; i < 240; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+      const d = world.diagnostic();
+      if (d.chartKind === 'exterior' && d.inverted && d.pos[2] < -6.5) break;
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().inverted).toBe(true);
+    expect(world.diagnostic().handedness).toBe(1);
+
+    // 3. Walk via the South promenade (0, +6.6) -> (+3.8, +6.6) so we approach the SE Mirror Doorway cleanly from South!
+    const walkTo = (tx: number, tz: number) => {
+      for (let i = 0; i < 160; i++) {
+        const p = world.diagnostic().pos;
+        const dx = tx - p[0];
+        const dz = tz - p[2];
+        if (Math.hypot(dx, dz) < 0.25) break;
+        const b = world.cameraBasis();
+        const fwdDot = dx * b.extFwd[0] + dz * b.extFwd[2];
+        const rightDot = dx * b.extRight[0] + dz * b.extRight[2];
+        const n = Math.hypot(fwdDot, rightDot) || 1;
+        world.step({ dt: 0.025, fwd: fwdDot / n, strafe: rightDot / n, rise: 0, speed: 6.0, grounded: true });
+      }
+    };
+    walkTo(0, -6.6);
+    walkTo(0, 6.6);
+    walkTo(3.8, 6.6);
+    // Walk North (-Z) through SE Mirror Doorway at z = +4.6 -> det flips to -1 while staying Sheet 2 AND inverted!
+    for (let i = 0; i < 80; i++) {
+      const b = world.cameraBasis();
+      const fwdDot = -b.extFwd[2];
+      const rightDot = -b.extRight[2];
+      world.step({ dt: 0.025, fwd: fwdDot, strafe: rightDot, rise: 0, speed: 4.5, grounded: true });
+      if (world.diagnostic().handedness === -1) break;
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().inverted).toBe(true);
+    expect(world.diagnostic().handedness).toBe(-1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(-1, 6);
+
+    // 4. Continue straight North into NE Bag of Gold (+3.8, 1.56, -3.8) -> enters 'arb-bag' and exits cleanly!
+    let sawBag = false;
+    for (let i = 0; i < 360; i++) {
+      const b = world.cameraBasis();
+      const fwdDot = -b.extFwd[2];
+      const rightDot = -b.extRight[2];
+      world.step({ dt: 0.025, fwd: fwdDot, strafe: rightDot, rise: 0, speed: 5.5, grounded: true });
+      const d = world.diagnostic();
+      if (d.chartKind === 'throat' && d.activeThroatKind === 'bag') sawBag = true;
+      if (sawBag && d.chartKind === 'exterior' && d.pos[2] < -6.0) break;
+    }
+    expect(sawBag).toBe(true);
+    expect(world.diagnostic().chartKind).toBe('exterior');
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().inverted).toBe(true);
+    expect(world.diagnostic().handedness).toBe(-1);
+
+    // Verify ray fan traces cleanly across all 4 specimens
+    world.setAnomalyKind('arboretum');
+    const basis = world.cameraBasis();
+    const fan = traceWorldRayFan(world, basis.pos, basis.extFwd, basis.extRight, 17, 0.56);
+    expect(fan.length).toBe(17);
+    expect(fan.some((r) => r.outcome !== 'miss')).toBe(true);
+  });
+});

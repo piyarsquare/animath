@@ -24,6 +24,22 @@ import {
   type FlatMirrorConfig,
   type ScalePortalConfig,
 } from './flatPortalAnomaly';
+import {
+  applyTwinHoopMonodromy,
+  rayHitTwinHoopDisk,
+  type Sheet3,
+  type TwinHoopsConfig,
+} from './twinHoopsAnomaly';
+import {
+  saddleGlueRotRad,
+  type SaddlePillarConfig,
+} from './saddlePillarAnomaly';
+import {
+  hitQuarterTurnAperture,
+  rollZ90,
+  type QuarterTurnConfig,
+} from './quarterTurnAnomaly';
+import type { ArboretumConfig } from './arboretumAnomaly';
 import { COURTYARD_HALF, type LocalSurgeryWorld } from './worldEngine';
 
 export type RayOutcome = 'miss' | 'transmitted' | 'deflected';
@@ -497,6 +513,202 @@ export function traceSingleFlatMirrorRay(cfg: FlatMirrorConfig, origin: Vec3, di
   return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
 }
 
+/** Trace one horizontal ray through the Non-Abelian Twin Hoops (S_3 3-sheet cover). */
+export function traceSingleTwinHoopsRay(
+  cfg: TwinHoopsConfig,
+  sheet: Sheet3,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], cfg.centerA[1], origin[2]];
+  const tWall = rayToCourtyardWall(ro, rd);
+  const hit = rayHitTwinHoopDisk(ro, rd, cfg);
+  if (hit.hoop && hit.t < tWall) {
+    const nextSheet = applyTwinHoopMonodromy(sheet, hit.hoop);
+    const hp = addScaled3(ro, rd, hit.t);
+    const end = addScaled3(ro, rd, tWall);
+    // Highlight only if the hoop actually switches sheets from the current sheet!
+    return {
+      outcome: nextSheet !== sheet ? (nextSheet === 2 ? 'deflected' : 'transmitted') : 'miss',
+      impactB: Math.abs(hp[0]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
+      interiorCurve: [],
+    };
+  }
+  const end = addScaled3(ro, rd, tWall);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one horizontal ray in the Hyperbolic Saddle Pillar (excess angle 360° + E). */
+export function traceSingleSaddlePillarRay(
+  cfg: SaddlePillarConfig,
+  sheet: Sheet3,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], 1.56, origin[2]];
+  const tCore = rayCircle2DEntry(ro, rd, cfg.coreRadius);
+  const tWall = rayToCourtyardWall(ro, rd);
+  const tStop = Math.min(tCore, tWall);
+  const rot = saddleGlueRotRad(cfg.excessDeg);
+
+  if (sheet === 0) {
+    const tCut = rayHitHalfPlane(ro, rd, Math.PI, cfg.coreRadius);
+    if (tCut < tStop) {
+      const hp = addScaled3(ro, rd, tCut);
+      const sgn = rd[0] < 0 ? 1 : -1;
+      const rPos = rotateAroundYTheta(hp, sgn * rot);
+      const rDir = rotateAroundYTheta(rd, sgn * rot);
+      const t2 = Math.min(rayCircle2DEntry(rPos, rDir, cfg.coreRadius), rayToCourtyardWall(rPos, rDir));
+      const end2 = addScaled3(rPos, rDir, t2);
+      return {
+        outcome: 'transmitted',
+        impactB: Math.hypot(hp[0], hp[2]),
+        exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[rPos[0], rPos[2]], [end2[0], end2[2]]]],
+        interiorCurve: [],
+      };
+    }
+  } else {
+    const halfE = ((Math.max(30, Math.min(180, cfg.excessDeg)) * Math.PI) / 180) * 0.5;
+    const tPos = rayHitHalfPlane(ro, rd, halfE, cfg.coreRadius);
+    const tNeg = rayHitHalfPlane(ro, rd, -halfE, cfg.coreRadius);
+    const tCut = Math.min(tPos, tNeg);
+    if (tCut < tStop) {
+      const hp = addScaled3(ro, rd, tCut);
+      const sgn = tPos <= tNeg ? 1 : -1;
+      const rPos = rotateAroundYTheta(hp, sgn * rot);
+      const rDir = rotateAroundYTheta(rd, sgn * rot);
+      const t2 = Math.min(rayCircle2DEntry(rPos, rDir, cfg.coreRadius), rayToCourtyardWall(rPos, rDir));
+      const end2 = addScaled3(rPos, rDir, t2);
+      return {
+        outcome: 'deflected',
+        impactB: Math.hypot(hp[0], hp[2]),
+        exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[rPos[0], rPos[2]], [end2[0], end2[2]]]],
+        interiorCurve: [],
+      };
+    }
+  }
+  const end = addScaled3(ro, rd, tStop);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one ray in the Quarter-Turn Wall-Walk Escher Atrium (projected onto horizontal/local wall). */
+export function traceSingleQuarterTurnRay(
+  cfg: QuarterTurnConfig,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const rd = norm3(dir);
+  const ro: Vec3 = [...origin];
+  const limX = cfg.atriumHalf;
+  const limZ = cfg.atriumHalfZ;
+  let tWall = 32;
+  if (Math.abs(rd[0]) > 1e-6) {
+    const tx = ((rd[0] > 0 ? limX : -limX) - ro[0]) / rd[0];
+    if (tx > 0 && tx < tWall) tWall = tx;
+  }
+  if (Math.abs(rd[1]) > 1e-6) {
+    const ty = ((rd[1] > 0 ? limX : -limX) - ro[1]) / rd[1];
+    if (ty > 0 && ty < tWall) tWall = ty;
+  }
+  if (Math.abs(rd[2]) > 1e-6) {
+    const tz = ((rd[2] > 0 ? limZ : -limZ) - ro[2]) / rd[2];
+    if (tz > 0 && tz < tWall) tWall = tz;
+  }
+
+  let tHit = Infinity;
+  let hitSouth = false;
+  if (Math.abs(rd[2]) > 1e-7) {
+    for (const isSouth of [true, false]) {
+      const zp = isSouth ? cfg.zSouth : cfg.zNorth;
+      const t = (zp - ro[2]) / rd[2];
+      if (t > 1e-4 && t < tHit && t < tWall) {
+        const hx = ro[0] + rd[0] * t;
+        const hy = ro[1] + rd[1] * t;
+        if (hitQuarterTurnAperture(hx, hy, cfg) >= 0) {
+          tHit = t;
+          hitSouth = isSouth;
+        }
+      }
+    }
+  }
+  if (Number.isFinite(tHit)) {
+    const hp = addScaled3(ro, rd, tHit);
+    const sgn: 1 | -1 = hitSouth ? 1 : -1;
+    const outZ = hitSouth ? cfg.zNorth : cfg.zSouth;
+    const outPos = rollZ90([hp[0], hp[1], outZ + (rd[2] >= 0 ? 0.02 : -0.02)], sgn);
+    const outDir = rollZ90(rd, sgn);
+    const end2 = addScaled3(outPos, outDir, 10);
+    return {
+      outcome: 'transmitted',
+      impactB: 0,
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+    };
+  }
+  const end = addScaled3(ro, rd, tWall);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one horizontal ray inside the 4-Specimen Portal Arboretum. */
+export function traceSingleArboretumRay(
+  world: LocalSurgeryWorld,
+  cfg: ArboretumConfig,
+  origin: Vec3,
+  dir: Vec3,
+): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], 1.56, origin[2]];
+  const tWall = rayToCourtyardWall(ro, rd);
+
+  // Check nearest of all 4 specimens: SW Ring, SE Mirror A/B, NW RP^3, NE Bag
+  let tRing = Infinity;
+  if (Math.abs(rd[2]) > 1e-7) {
+    const t = (cfg.ringCenter[2] - ro[2]) / rd[2];
+    if (t > 1e-4) {
+      const dx = ro[0] + rd[0] * t - cfg.ringCenter[0];
+      if (Math.abs(dx) < cfg.ringRadius) tRing = t;
+    }
+  }
+  const tDoorA = rayHitRectPortal([ro[0] - cfg.doorCenterX, ro[1], ro[2]], rd, cfg.doorZA, cfg.doorHalfW, cfg.doorHeight);
+  const tDoorB = rayHitRectPortal([ro[0] - cfg.doorCenterX, ro[1], ro[2]], rd, cfg.doorZB, cfg.doorHalfW, cfg.doorHeight);
+  const tRP3 = raySphereEntry(ro, rd, cfg.rp3Center, cfg.sphereRadius);
+  const tBag = raySphereEntry(ro, rd, cfg.bagCenter, cfg.sphereRadius);
+  const tMin = Math.min(tRing, tDoorA, tDoorB, tRP3, tBag);
+
+  if (tMin >= tWall || !Number.isFinite(tMin)) {
+    const end = addScaled3(ro, rd, tWall);
+    return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+  }
+  if (tMin === tRP3) return traceSingleRP3Ray(world.arbRp3, ro, rd);
+  if (tMin === tBag) return traceSingleBagRay(world.arbBag, ro, rd);
+  if (tMin === tRing) {
+    const hp = addScaled3(ro, rd, tRing);
+    const end = addScaled3(ro, rd, tWall);
+    return {
+      outcome: 'transmitted',
+      impactB: Math.abs(hp[0] - cfg.ringCenter[0]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
+      interiorCurve: [],
+    };
+  }
+  // SE Mirror Doorway A <-> B
+  const hitA = tDoorA <= tDoorB;
+  const hp = addScaled3(ro, rd, hitA ? tDoorA : tDoorB);
+  const outZ = hitA ? cfg.doorZB : cfg.doorZA;
+  const outPos: Vec3 = [cfg.doorCenterX - (hp[0] - cfg.doorCenterX), hp[1], outZ + (rd[2] >= 0 ? 0.02 : -0.02)];
+  const outDir: Vec3 = [-rd[0], 0, rd[2]];
+  const end2 = addScaled3(outPos, outDir, rayToCourtyardWall(outPos, outDir));
+  return {
+    outcome: 'deflected',
+    impactB: Math.abs(hp[0] - cfg.doorCenterX),
+    exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
+    interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+  };
+}
+
 /** Trace a horizontal ray fan for ANY active anomaly in a LocalSurgeryWorld. */
 export function traceWorldRayFan(
   world: LocalSurgeryWorld,
@@ -506,26 +718,35 @@ export function traceWorldRayFan(
   rayCount = 13,
   halfFovRad = 0.44,
 ): TracedFanRay[] {
-  const fHoriz = norm3([fwd[0], 0, fwd[2]]);
-  const rHoriz = norm3([right[0], 0, right[2]]);
+  const kind = world.anomalyKind;
+  const fVec = kind === 'quarter-turn' ? norm3(fwd) : norm3([fwd[0], 0, fwd[2]]);
+  const rVec = kind === 'quarter-turn' ? norm3(right) : norm3([right[0], 0, right[2]]);
   const rays: TracedFanRay[] = [];
   const n = Math.max(3, rayCount);
-  const kind = world.anomalyKind;
+  const sheet = world.getState().sheet;
 
   for (let i = 0; i < n; i++) {
     const frac = (i / (n - 1)) * 2 - 1;
     const ang = frac * halfFovRad;
     const ca = Math.cos(ang);
     const sa = Math.sin(ang);
-    const dir: Vec3 = [ca * fHoriz[0] + sa * rHoriz[0], 0, ca * fHoriz[2] + sa * rHoriz[2]];
+    const dir: Vec3 = [
+      ca * fVec[0] + sa * rVec[0],
+      ca * fVec[1] + sa * rVec[1],
+      ca * fVec[2] + sa * rVec[2],
+    ];
 
     if (kind === 'wormhole') rays.push(traceSingleHorizontalRay(world.wormhole, eyePos, dir));
     else if (kind === 'rp3') rays.push(traceSingleRP3Ray(world.rp3, eyePos, dir));
     else if (kind === 'bag') rays.push(traceSingleBagRay(world.bag, eyePos, dir));
     else if (kind === 'ring') rays.push(traceSingleRingRay(world.ring, eyePos, dir));
+    else if (kind === 'twin-hoops') rays.push(traceSingleTwinHoopsRay(world.twinHoops, sheet, eyePos, dir));
     else if (kind === 'screw') rays.push(traceSingleScrewRay(world.screw, eyePos, dir));
+    else if (kind === 'quarter-turn') rays.push(traceSingleQuarterTurnRay(world.quarterTurn, eyePos, dir));
+    else if (kind === 'saddle-pillar') rays.push(traceSingleSaddlePillarRay(world.saddlePillar, sheet, eyePos, dir));
     else if (kind === 'scale-portal') rays.push(traceSingleScalePortalRay(world.scalePortal, eyePos, dir));
     else if (kind === 'flat-mirror') rays.push(traceSingleFlatMirrorRay(world.flatMirror, eyePos, dir));
+    else if (kind === 'arboretum') rays.push(traceSingleArboretumRay(world, world.arboretum, eyePos, dir));
     else rays.push(traceSinglePillarRay(world.pillar, eyePos, dir));
   }
   return rays;

@@ -1,38 +1,25 @@
 ## What am I looking at?
 
-An ordinary flat three-dimensional courtyard containing **one localized topological or geometric surgery** in the middle, while the surrounding courtyard remains strictly flat Euclidean $\mathbb{R}^3$. Switch between all eight surgeries in the **Anomaly** panel, drop persistent chiral **`F` markers** (`M`), and open **Layout → Diagnostic** whenever you want to see the live bent light rays, top-down map, and intrinsic geometry.
+An open-world **Arboretum of Local Surgeries** embedded inside ordinary flat three-dimensional space $\mathbb{R}^3$. Because each surgery has strictly compact support, the surrounding courtyard stays Euclidean ($K = 0$), and multiple independent surgeries can even coexist on the same grounds so you can walk from one specimen to the next and compose their effects.
 
-### The eight localized surgeries
+### The twelve worlds in the collection
 
-1. **Mirror Wormhole — $\mathbb{R}^3 \# (S^2 \tilde{\times} S^1)$**
-   - Excises two disjoint balls and joins them with a smooth $C^2$ warped throat $ds^2 = d\ell^2 + r(\ell)^2\,d\Omega^2$ glued with $G = \operatorname{diag}(-1, +1, -1)$ ($\det = -1$). Walk through once to reverse left and right; toggle **Naked sphere** vs **Stone room**, **Window / Lens / Pinch**, and the gold photon-sphere ring $b = r_{\min}$.
-
-2. **Flat Mirror Doorway (Visser Thin-Shell Handle, Zero Lensing)**
-   - Pushes all curvature onto the rims of two freestanding bronze doorframes in flat $\mathbb{R}^3$. Looking through is a razor-sharp, undistorted flat mirror-window; walking through flips left and right ($\det = -1$) while walking around the frame leaves space untouched.
-
-3. **$\mathbb{R}P^3$ Antipodal Sphere — $\mathbb{R}^3 \# \mathbb{R}P^3$**
-   - Excises **one** floating sphere and glues its boundary antipodally ($G = -\mathrm{Id}$, orientable $\det = +1$). Walk straight through to emerge **upside down** ($180^\circ$ roll, sky below, flagstones above, text upside down rather than mirrored); pass through a second time to return upright ($\pi_1(\mathbb{R}P^3) = \mathbb{Z}/2$).
-
-4. **Bigger-Inside Bubble (Wheeler "Bag of Gold")**
-   - Replaces the interior of one 3 m floating sphere with a smooth $C^2$-matched metric that narrows past a neck and flares into a vaulted 12-pillar marble rotunda (~71× interior volume at the default 2.4× bulge) closing smoothly at a regular origin $r(0) = 0$.
-
-5. **Scale-Shift Portal — Similarity Surgery ($\mathrm{Sim}(3)$)**
-   - Glues a full-size freestanding bronze doorway (South) to a smaller doorway (North) scaled by $\lambda \in [1.5, 3.0]$ (default $2\times$). Walk through to emerge half as tall (or twice as tall in reverse) in the exact same courtyard — markers you drop (`M`) keep your placement scale so you can place miniature and full-size `F` markers side by side.
-
-6. **Branched Ring ("Through the Hoop")**
-   - Strictly flat $\mathbb{R}^3$ everywhere off a hovering bronze ring ($S^1$ branch locus), with **zero lensing**. Walk around the outside of the hoop and stay in Sheet 1; step straight through the open hoop to cross into **Sheet 2** (Jade Sanctuary), then turn around and look back through the hoop into Sheet 1.
-
-7. **Screw Dislocation (Stairless Multi-Story Cloister)**
-   - Strictly flat $\mathbb{R}^3$ ($K = 0$) around a central marble column inside an open multi-story colonnade. Crossing the invisible North half-plane applies a vertical Burgers-vector shift $y \mapsto y \pm H$: drop a marker (`M`), walk a completely level horizontal circle around the light-well, and look over the marble railing straight down onto your marker one whole story below.
-
-8. **Pillar — 2-Sheet Branched Cover & Cosmic String**
-   - Strictly flat space ($K = 0$) around a vertical marble column:
-   - **2-Sheet Branch:** circle the column once to move onto Sheet 2 (different monuments, and Sheet-1 markers vanish until a second full loop).
-   - **Cosmic String:** excises an angular wedge $\Delta\theta \in [20^\circ, 120^\circ]$ behind the column glued by $R_y(\pm\Delta\theta)$, giving crisp double images of the Clock Tower and exact rotational holonomy $\pm\Delta\theta$.
+1. **Portal Arboretum (4 Specimens)** — Four disjoint surgeries sharing one sunlit courtyard: a **SW Bronze Hoop** (Sheet 2), **SE Flat Mirror Doorway** ($\det = -1$), **NW $\mathbb{R}P^3$ Sphere** (upside-down roll), and **NE Bigger-Inside Bubble** (12-pillar rotunda). Walk between them to combine states (e.g., mirrored + upside down + Sheet 2) and watch light rays pass through the Mirror Doorway straight into the Bag of Gold!
+2. **Non-Abelian Twin Hoops ($S_3$, $AB \neq BA$)** — Gold Hoop **A** swaps Sheet 1 ↔ 2; Silver Hoop **B** swaps Sheet 2 ↔ 3. Starting on Sheet 1, Silver Hoop B looks completely empty and transparent — until you walk through Gold Hoop A onto Sheet 2, waking Silver Hoop B up into **Sheet 3 (Crimson Observatory)**. Walking **A then B** lands you in a different world than **B then A**.
+3. **Hyperbolic Saddle Pillar ($390^\circ$–$540^\circ$ Excess Angle)** — The negative-curvature dual of the Cosmic String: an extra flat wedge of angle $+E$ (default $+90^\circ \implies 450^\circ$) is tucked behind the marble column via an exact 2-chart isometric atlas, concealing a **5th Jade-Gold Sanctuary Pavilion** inside the extra angular space.
+4. **Quarter-Turn Wall-Walk ($90^\circ$ Roll, Order 4)** — A 4-wall Escher atrium with walkable Floor (Terracotta), East Wall (Cobalt), Ceiling (Emerald), and West Wall (Gold) joined by zero-lensing square bronze doorways glued by $R_z(\pm 90^\circ)$. Drop an `F` marker (`M`), walk through once, and watch your marker stick horizontally out of the vertical wall beside you; four passes restore upright.
+5. **Mirror Wormhole ($\mathbb{R}^3 \# (S^2 \tilde{\times} S^1)$)** — Smooth $C^2$ curved throat (`Naked sphere` or `Stone room`) with adjustable waist $r_{\min}$, Window/Lens/Pinch presets, and photon-sphere ring $b = r_{\min}$.
+6. **Flat Mirror Doorway (Zero Lensing)** — Visser thin-shell freestanding bronze frames flipping left/right ($\det = -1$) with zero optical lensing.
+7. **$\mathbb{R}P^3$ Antipodal Sphere ($\mathbb{R}^3 \# \mathbb{R}P^3$)** — Single floating sphere glued by $G = -\mathrm{Id}$ ($\det = +1$); emerge upside down, cross twice to return upright.
+8. **Bigger-Inside Bubble (Wheeler Bag of Gold)** — Modest 3 m floating sphere enclosing a ~71×-volume 12-pillar marble rotunda and sunlit oculus dome.
+9. **Scale-Shift Portal ($\mathrm{Sim}(3)$)** — Freestanding similarity doorways scaling you by $\lambda^{\pm 1}$ (default $2\times$), with dropped `F` markers preserving your placement scale.
+10. **Branched Ring ("Through the Hoop")** — Single hovering bronze hoop into Sheet 2 with zero lensing.
+11. **Screw Dislocation (Stairless Floors)** — Flat multi-story cloister where walking a level circle around the light-well climbs/descends a full story $H$ without stairs.
+12. **Pillar (2-Sheet Branch & Cosmic String)** — Flat vertical column defect: either a 2-sheet branched cover or a $\Delta\theta$ cone with crisp double images and $\pm\Delta\theta$ rotational holonomy.
 
 ### Possible sources & where to go further
 
-- **Morris & Thorne (1988)** — smooth wormhole throat metrics $ds^2 = d\ell^2 + r(\ell)^2 d\Omega^2$; **Matt Visser, *Lorentzian Wormholes*** — thin-shell flat polyhedral portals.
-- **Wheeler (1964)** — the "Bag of Gold" bigger-inside-than-outside initial data slice.
-- **Vilenkin & Shellard, *Cosmic Strings and Other Topological Defects*** — conical deficits, double imaging, and rotational holonomy; **Katanaev & Volovich (1992)** — geometric theory of crystal screw dislocations (torsion / translational holonomy).
-- **William Thurston, *Three-Dimensional Geometry and Topology*** — similarity manifolds ($\mathrm{Sim}(3)$), branched covers over knots & links, and $\mathbb{R}P^3$.
+- **William Thurston, *Three-Dimensional Geometry and Topology*** — cone-manifolds (positive & negative angle defects), similarity manifolds ($\mathrm{Sim}(3)$), quarter-turn manifolds, and non-abelian $S_3$ branched covers.
+- **Morris & Thorne (1988)** & **Matt Visser, *Lorentzian Wormholes*** — smooth throats vs. thin-shell flat portals.
+- **Wheeler (1964)** — the "Bag of Gold" bigger-inside initial data slice.
+- **Vilenkin & Shellard** & **Katanaev & Volovich (1992)** — cosmic strings and screw dislocations.

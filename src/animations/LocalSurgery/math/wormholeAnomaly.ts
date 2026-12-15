@@ -355,9 +355,10 @@ export class SmoothWormholeAnomaly implements LocalizedAnomaly {
 
       if (constrainEquator) {
         next.u = norm3([next.u[0], 0, next.u[2]]);
+        const upSign = next.frame.up.vPerp[1] < 0 ? -1 : 1;
         next.frame = orthonormalizeThroatFrame(next.u, {
           right: next.frame.right,
-          up: { vEll: 0, vPerp: [0, 1, 0] },
+          up: { vEll: 0, vPerp: [0, upSign, 0] },
           back: next.frame.back,
         });
         const vp = projectTangentS2([next.vel.vPerp[0], 0, next.vel.vPerp[2]], next.u);

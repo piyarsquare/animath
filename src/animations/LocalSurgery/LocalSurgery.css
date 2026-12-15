@@ -166,6 +166,12 @@
   border: 1px solid rgba(24, 168, 133, 0.42);
 }
 
+.ls-diag-badge.is-sheet3 {
+  background: rgba(168, 42, 54, 0.18);
+  color: #a82a36;
+  border: 1px solid rgba(168, 42, 54, 0.42);
+}
+
 .ls-diag-block {
   display: flex;
   flex-direction: column;
