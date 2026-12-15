@@ -512,3 +512,146 @@ describe('Pillar defects (2-Sheet Branched Cover & Cosmic String)', () => {
     expect(deflected.length).toBeGreaterThanOrEqual(4);
   });
 });
+
+describe('Branched Ring ("Through the Hoop")', () => {
+  it('switches to Sheet 2 when walking through the hoop, leaves sheet unchanged when walking around it, and restores on second pass', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('ring');
+    expect(world.diagnostic().sheet).toBe(0);
+
+    // Drop a Sheet-1 marker before passing through the hoop
+    const mk = world.dropMarker();
+    expect(mk!.sheet).toBe(0);
+
+    // Walk straight North through the center of the hovering bronze hoop (z: +6.2 -> -3.0)
+    for (let i = 0; i < 120; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(1);
+    expect(world.diagnostic().crossings).toBe(1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+
+    // Walk around the OUTSIDE of the hoop (x = +4.0, z: +3.0 -> -3.0): must stay on Sheet 1!
+    const outside = new LocalSurgeryWorld();
+    outside.setAnomalyKind('ring', [4.0, 1.56, 3.0]);
+    for (let i = 0; i < 80; i++) {
+      outside.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(outside.diagnostic().sheet).toBe(0);
+    expect(outside.diagnostic().crossings).toBe(0);
+
+    // Turn 180° and walk straight back South through the hoop -> returns to Sheet 1!
+    world.look(Math.PI, 0);
+    for (let i = 0; i < 120; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().sheet).toBe(0);
+    expect(world.diagnostic().crossings).toBe(2);
+
+    // Verify ray fan classifies hoop-transmitting vs exterior-missing rays
+    world.setAnomalyKind('ring');
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 15, 0.44);
+    expect(fan.some((r) => r.outcome === 'transmitted')).toBe(true);
+    expect(fan.some((r) => r.outcome === 'miss')).toBe(true);
+  });
+});
+
+describe('Screw Dislocation (Stairless Multi-Story Cloister)', () => {
+  it('climbs +1 story on a flat CCW loop, keeps earlier markers on Level 0, and descends -1 story going CW', () => {
+    const world = new LocalSurgeryWorld();
+    world.updateScrew({ burgersH: 3.8 });
+    world.setAnomalyKind('screw', [3.2, 1.56, -3.5]);
+    expect(world.diagnostic().story).toBe(0);
+
+    // Drop a marker on Level 0 (y = 0)
+    const mk0 = world.dropMarker();
+    expect(mk0!.pos[1]).toBeCloseTo(0, 6);
+
+    // Walk strictly horizontal West across x = 0 at z = -3.5 (CCW around column -> climbs +H!)
+    for (let i = 0; i < 70; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().story).toBe(1);
+    expect(world.diagnostic().pos[1]).toBeCloseTo(3.8 + 1.56, 5);
+    expect(world.diagnostic().crossings).toBe(1);
+    expect(world.getState().markers[0].pos[1]).toBeCloseTo(0, 6);
+
+    // Drop a second marker on Level +1 -> sits at y = +3.8 m!
+    const mk1 = world.dropMarker();
+    expect(mk1!.pos[1]).toBeCloseTo(3.8, 5);
+
+    // Walk back East across x = 0 at z = -3.5 (CW -> descends -H back to Level 0!)
+    for (let i = 0; i < 70; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
+    }
+    expect(world.diagnostic().story).toBe(0);
+    expect(world.diagnostic().pos[1]).toBeCloseTo(1.56, 5);
+    expect(world.diagnostic().crossings).toBe(2);
+  });
+});
+
+describe('Scale-Shift Portal (Sim(3)) & Zero-Lensing Flat Mirror Doorway', () => {
+  it('shrinks walker by 1/lambda through Portal A, records scaled markers, and restores scale through Portal B', () => {
+    const world = new LocalSurgeryWorld();
+    world.updateScalePortal({ scaleFactor: 2.0 });
+    world.setAnomalyKind('scale-portal');
+    expect(world.diagnostic().walkerScale).toBeCloseTo(1.0, 6);
+
+    // Drop a full-scale (1.0x) F marker
+    const mkFull = world.dropMarker();
+    expect(mkFull!.scale).toBeCloseTo(1.0, 6);
+
+    // Walk straight North through Large South Portal A (z = +4.0) -> emerges at North Portal B (z = -4.0) at 0.5x!
+    for (let i = 0; i < 80; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().crossings > 0) break;
+    }
+    const afterShrink = world.diagnostic();
+    expect(afterShrink.crossings).toBe(1);
+    expect(afterShrink.walkerScale).toBeCloseTo(0.5, 6);
+    expect(afterShrink.pos[1]).toBeCloseTo(1.56 * 0.5, 5);
+    expect(afterShrink.pos[2]).toBeLessThan(-3.9);
+
+    // Drop a half-scale (0.5x) F marker!
+    const mkMini = world.dropMarker();
+    expect(mkMini!.scale).toBeCloseTo(0.5, 6);
+
+    // Turn 180° and walk straight back South through Small Portal B -> grows back to 1.0x at South Portal A!
+    world.look(Math.PI, 0);
+    for (let i = 0; i < 60; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().crossings > 1) break;
+    }
+    expect(world.diagnostic().crossings).toBe(2);
+    expect(world.diagnostic().walkerScale).toBeCloseTo(1.0, 6);
+    expect(world.diagnostic().pos[1]).toBeCloseTo(1.56, 5);
+    expect(world.diagnostic().pos[2]).toBeGreaterThan(3.9);
+  });
+
+  it('reverses handedness cleanly across the zero-lensing Flat Mirror Doorway and restores on second pass', () => {
+    const world = new LocalSurgeryWorld();
+    world.updateFlatMirror({ gluing: 'non-orientable' });
+    world.setAnomalyKind('flat-mirror');
+    expect(world.diagnostic().handedness).toBe(1);
+
+    // Walk straight North through Portal A -> emerges from Portal B mirrored (det = -1)!
+    for (let i = 0; i < 80; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().crossings > 0) break;
+    }
+    expect(world.diagnostic().crossings).toBe(1);
+    expect(world.diagnostic().handedness).toBe(-1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(-1, 6);
+
+    // Turn 180° and step back South through Portal B -> restores original handedness (+1)!
+    world.look(Math.PI, 0);
+    for (let i = 0; i < 60; i++) {
+      world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (world.diagnostic().crossings > 1) break;
+    }
+    expect(world.diagnostic().crossings).toBe(2);
+    expect(world.diagnostic().handedness).toBe(1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+  });
+});

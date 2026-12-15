@@ -17,6 +17,13 @@ import {
   rotateAroundYTheta,
   type PillarConfig,
 } from './pillarAnomaly';
+import { rayHitRingDisk, type RingConfig } from './ringAnomaly';
+import type { ScrewConfig } from './screwAnomaly';
+import {
+  rayHitRectPortal,
+  type FlatMirrorConfig,
+  type ScalePortalConfig,
+} from './flatPortalAnomaly';
 import { COURTYARD_HALF, type LocalSurgeryWorld } from './worldEngine';
 
 export type RayOutcome = 'miss' | 'transmitted' | 'deflected';
@@ -385,6 +392,111 @@ export function traceSinglePillarRay(
   return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
 }
 
+/** Trace one horizontal ray through the Branched Ring ("Through the Hoop"). */
+export function traceSingleRingRay(cfg: RingConfig, origin: Vec3, dir: Vec3): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], cfg.center[1], origin[2]];
+  const tWall = rayToCourtyardWall(ro, rd);
+  const tDisk = rayHitRingDisk(ro, rd, cfg);
+  if (tDisk < tWall) {
+    const hp = addScaled3(ro, rd, tDisk);
+    const end = addScaled3(ro, rd, tWall);
+    return {
+      outcome: 'transmitted',
+      impactB: Math.abs(hp[0]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
+      interiorCurve: [],
+    };
+  }
+  const end = addScaled3(ro, rd, tWall);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one horizontal ray around the Screw Dislocation central column & half-plane shift cut. */
+export function traceSingleScrewRay(cfg: ScrewConfig, origin: Vec3, dir: Vec3): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], origin[1], origin[2]];
+  const tCore = rayCircle2DEntry(ro, rd, cfg.coreRadius);
+  // Outer circular cloister wall at outerRadius
+  const a = rd[0] * rd[0] + rd[2] * rd[2];
+  const b = ro[0] * rd[0] + ro[2] * rd[2];
+  const c = ro[0] * ro[0] + ro[2] * ro[2] - cfg.outerRadius * cfg.outerRadius;
+  const disc = b * b - a * c;
+  const tOuter = disc >= 0 && a > 1e-8 ? (-b + Math.sqrt(disc)) / a : 24;
+  const tStop = Math.min(tCore, Math.max(0.1, tOuter));
+  const tCut = rayHitHalfPlane(ro, rd, Math.PI, cfg.coreRadius);
+  if (tCut < tStop) {
+    const hp = addScaled3(ro, rd, tCut);
+    const end = addScaled3(ro, rd, tStop);
+    return {
+      outcome: 'transmitted',
+      impactB: Math.hypot(hp[0], hp[2]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[hp[0], hp[2]], [end[0], end[2]]]],
+      interiorCurve: [],
+    };
+  }
+  const end = addScaled3(ro, rd, tStop);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one horizontal ray through the Scale-Shift Similarity Doorways (A <-> B). */
+export function traceSingleScalePortalRay(cfg: ScalePortalConfig, origin: Vec3, dir: Vec3): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], origin[1], origin[2]];
+  const lam = Math.max(1.25, Math.min(3.5, cfg.scaleFactor));
+  const tWall = rayToCourtyardWall(ro, rd);
+  const tA = rayHitRectPortal(ro, rd, cfg.zA, cfg.halfWA, cfg.heightA);
+  const tB = rayHitRectPortal(ro, rd, cfg.zB, cfg.halfWA / lam, cfg.heightA / lam);
+  const tHit = Math.min(tA, tB);
+  if (tHit < tWall) {
+    const hitA = tA <= tB;
+    const hp = addScaled3(ro, rd, tHit);
+    const mult = hitA ? 1 / lam : lam;
+    const outZ = hitA ? cfg.zB : cfg.zA;
+    const eps = rd[2] >= 0 ? 0.02 : -0.02;
+    const outPos: Vec3 = [hp[0] * mult, hp[1] * mult, outZ + eps];
+    const t2 = rayToCourtyardWall(outPos, rd);
+    const end2 = addScaled3(outPos, rd, t2);
+    return {
+      outcome: 'transmitted',
+      impactB: Math.abs(hp[0]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+    };
+  }
+  const end = addScaled3(ro, rd, tWall);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
+/** Trace one horizontal ray through the Zero-Lensing Freestanding Mirror Doorways (A <-> B). */
+export function traceSingleFlatMirrorRay(cfg: FlatMirrorConfig, origin: Vec3, dir: Vec3): TracedFanRay {
+  const rd = norm3([dir[0], 0, dir[2]]);
+  const ro: Vec3 = [origin[0], origin[1], origin[2]];
+  const tWall = rayToCourtyardWall(ro, rd);
+  const tA = rayHitRectPortal(ro, rd, cfg.zA, cfg.halfW, cfg.height);
+  const tB = rayHitRectPortal(ro, rd, cfg.zB, cfg.halfW, cfg.height);
+  const tHit = Math.min(tA, tB);
+  if (tHit < tWall) {
+    const hitA = tA <= tB;
+    const hp = addScaled3(ro, rd, tHit);
+    const mirrorX = cfg.gluing === 'non-orientable' ? -1 : 1;
+    const outZ = hitA ? cfg.zB : cfg.zA;
+    const eps = rd[2] >= 0 ? 0.02 : -0.02;
+    const outPos: Vec3 = [mirrorX * hp[0], hp[1], outZ + eps];
+    const outDir: Vec3 = [mirrorX * rd[0], 0, rd[2]];
+    const t2 = rayToCourtyardWall(outPos, outDir);
+    const end2 = addScaled3(outPos, outDir, t2);
+    return {
+      outcome: 'transmitted',
+      impactB: Math.abs(hp[0]),
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+    };
+  }
+  const end = addScaled3(ro, rd, tWall);
+  return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
+}
+
 /** Trace a horizontal ray fan for ANY active anomaly in a LocalSurgeryWorld. */
 export function traceWorldRayFan(
   world: LocalSurgeryWorld,
@@ -410,6 +522,10 @@ export function traceWorldRayFan(
     if (kind === 'wormhole') rays.push(traceSingleHorizontalRay(world.wormhole, eyePos, dir));
     else if (kind === 'rp3') rays.push(traceSingleRP3Ray(world.rp3, eyePos, dir));
     else if (kind === 'bag') rays.push(traceSingleBagRay(world.bag, eyePos, dir));
+    else if (kind === 'ring') rays.push(traceSingleRingRay(world.ring, eyePos, dir));
+    else if (kind === 'screw') rays.push(traceSingleScrewRay(world.screw, eyePos, dir));
+    else if (kind === 'scale-portal') rays.push(traceSingleScalePortalRay(world.scalePortal, eyePos, dir));
+    else if (kind === 'flat-mirror') rays.push(traceSingleFlatMirrorRay(world.flatMirror, eyePos, dir));
     else rays.push(traceSinglePillarRay(world.pillar, eyePos, dir));
   }
   return rays;

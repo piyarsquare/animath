@@ -123,6 +123,8 @@ export interface PlacedMarker {
   handedness: 1 | -1;
   /** Sheet index (0 or 1) for branched-cover worlds; always 0 for single-sheet worlds. */
   sheet: 0 | 1;
+  /** Physical scale multiplier when placed (1.0 normally; 0.125..4.0 in Scale-Shift Portal!). */
+  scale: number;
 }
 
 /** Recorded sample for the optional diagnostic view (kept separate from subjective HUD). */
@@ -133,9 +135,11 @@ export interface TrailPoint {
   /** Throat coordinate ell when inside a throat, null in exterior. */
   ell: number | null;
   handedness: 1 | -1;
-  /** Sheet index (0 or 1) or inversion state for color-coding trails. */
+  /** Sheet index (0 or 1), inversion, story level, and similarity scale for trail color-coding. */
   sheet: 0 | 1;
   inverted: boolean;
+  story: number;
+  scale: number;
 }
 
 // ── Lightweight Vec3 & Frame3 helpers (zero allocation hot paths where needed) ──

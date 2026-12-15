@@ -8,7 +8,6 @@ import { usePersistentState } from '../../lib/usePersistentState';
 import { poseParams, pNum, pStr } from '../../lib/debugPose';
 import {
   LocalSurgeryWorld,
-  EYE_HEIGHT,
   type AnomalyKind,
   type DiagnosticSnapshot,
 } from './math/worldEngine';
@@ -54,10 +53,16 @@ const DPR_CAPS: Record<0 | 1 | 2 | 3, number> = {
 
 const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
   { value: 'wormhole', label: 'Mirror Wormhole (S² ×̃ S¹)' },
+  { value: 'flat-mirror', label: 'Flat Mirror Doorway (Zero Lensing)' },
   { value: 'rp3', label: 'ℝP³ Antipodal Sphere' },
-  { value: 'bag', label: 'Bigger-Inside Bubble' },
+  { value: 'bag', label: 'Bigger-Inside Bubble (Bag of Gold)' },
+  { value: 'scale-portal', label: 'Scale-Shift Portal (Sim(3))' },
+  { value: 'ring', label: 'Branched Ring ("Through the Hoop")' },
+  { value: 'screw', label: 'Screw Dislocation (Stairless Floors)' },
   { value: 'pillar', label: 'Pillar (Branch / Cosmic String)' },
 ];
+
+const VALID_ANOMALIES = new Set<string>(ANOMALY_OPTIONS.map((o) => o.value));
 
 function lensMmToTanHalfFov(mm: number, aspect: number): number {
   const portraitBoost = aspect < 0.85 ? 1.0 + (0.85 - aspect) * 0.52 : 1.0;
@@ -81,14 +86,11 @@ export default function LocalSurgery() {
   const bootPMode = pStr(boot, 'pmode', '');
 
   const [anomalyKind, setAnomalyKind] = useState<AnomalyKind>(() =>
-    bootAnomaly === 'rp3' || bootAnomaly === 'bag' || bootAnomaly === 'pillar' || bootAnomaly === 'wormhole'
-      ? bootAnomaly
-      : 'wormhole');
+    VALID_ANOMALIES.has(bootAnomaly) ? (bootAnomaly as AnomalyKind) : 'wormhole');
 
   const [gluing, setGluing] = useState<WormholeGluing>(() =>
     bootGluing === 'orientable' ? 'orientable' : 'non-orientable');
 
-  // Default to the floating Naked Sphere portal; Stone Room is one click away
   const [pavilionWalls, setPavilionWalls] = useState<boolean>(() => {
     if (bootMode === 'room' || bootWalls === '1') return true;
     if (bootMode === 'naked' || bootWalls === '0') return false;
@@ -121,12 +123,24 @@ export default function LocalSurgery() {
     return Number.isFinite(nr) ? Math.max(0.65, Math.min(0.88, nr)) : 0.82;
   });
 
-  // Pillar (2-Sheet Branched Cover / Cosmic String) controls
+  // Pillar controls
   const [pillarMode, setPillarMode] = useState<PillarMode>(() =>
     bootPMode === 'cosmic-string' || bootPMode === 'string' ? 'cosmic-string' : 'branch');
   const [deficitDeg, setDeficitDeg] = useState<number>(() => {
     const d = pNum(boot, 'deficit', NaN);
     return Number.isFinite(d) ? Math.max(20, Math.min(120, d)) : 90;
+  });
+
+  // Screw Dislocation Burgers story height H
+  const [burgersH, setBurgersH] = useState<number>(() => {
+    const h = pNum(boot, 'burgers', NaN);
+    return Number.isFinite(h) ? Math.max(2.8, Math.min(4.8, h)) : 3.8;
+  });
+
+  // Scale-Shift Portal similarity ratio lambda
+  const [scaleFactor, setScaleFactor] = useState<number>(() => {
+    const sc = pNum(boot, 'scale', NaN);
+    return Number.isFinite(sc) ? Math.max(1.5, Math.min(3.0, sc)) : 2.0;
   });
 
   const [showCritRing, setShowCritRing] = useState<boolean>(() => bootRing === '1');
@@ -147,7 +161,7 @@ export default function LocalSurgery() {
   const [autoQuality, setAutoQuality] = useState<0 | 1 | 2 | 3>(() => (phone ? 1 : 2));
   const resolvedQuality: 0 | 1 | 2 | 3 = qualitySetting === 'auto' ? autoQuality : qualitySetting;
 
-  // World engine (pure TS geodesic + Levi-Civita transport core)
+  // World engine (pure TS geodesic + chart-transition simulation core)
   const worldRef = useRef<LocalSurgeryWorld | null>(null);
   if (!worldRef.current) {
     const initCfg = wormholeConfigForMode({ pavilionWalls, waistRatio, lengthFactor, gluing });
@@ -155,21 +169,24 @@ export default function LocalSurgery() {
     w.updateRP3(rp3ConfigForMode({ pavilionWalls: false, waistRatio, lengthFactor }));
     w.updateBag({ bulgeFactor: bagBulge, neckRatio: bagNeckRatio });
     w.updatePillar({ mode: pillarMode, deficitDeg });
+    w.updateScrew({ burgersH });
+    w.updateScalePortal({ scaleFactor });
+    w.updateFlatMirror({ gluing });
     w.setAnomalyKind(anomalyKind);
 
     const bx = pNum(boot, 'x', NaN);
     const bz = pNum(boot, 'z', NaN);
     const byaw = pNum(boot, 'yaw', NaN);
-    const bpitch = pNum(boot, 'pitch', 0);
+    const bpitch = pNum(boot, 'pitch', NaN);
     const bell = pNum(boot, 'ell', NaN);
-    if (Number.isFinite(bell) && anomalyKind !== 'pillar') {
-      w.setThroatPose(bell, Number.isFinite(byaw) ? byaw : 0, bpitch);
-    } else if (Number.isFinite(bx) || Number.isFinite(bz) || Number.isFinite(byaw)) {
+    if (Number.isFinite(bell) && (anomalyKind === 'wormhole' || anomalyKind === 'rp3' || anomalyKind === 'bag')) {
+      w.setThroatPose(bell, Number.isFinite(byaw) ? byaw : 0, Number.isFinite(bpitch) ? bpitch : 0);
+    } else if (Number.isFinite(bx) || Number.isFinite(bz) || Number.isFinite(byaw) || Number.isFinite(bpitch)) {
       const cur = w.diagnostic().pos;
       w.recenter(
-        [Number.isFinite(bx) ? bx : cur[0], EYE_HEIGHT, Number.isFinite(bz) ? bz : cur[2]],
+        [Number.isFinite(bx) ? bx : cur[0], cur[1], Number.isFinite(bz) ? bz : cur[2]],
         Number.isFinite(byaw) ? byaw : 0,
-        bpitch,
+        Number.isFinite(bpitch) ? bpitch : 0,
       );
     }
     if (pStr(boot, 'marker', '') === '1') {
@@ -195,7 +212,6 @@ export default function LocalSurgery() {
   });
   const [, setDiagVersion] = useState(0);
 
-  // Sync control state to refs read inside the WebGL rAF loop
   const lookRef = useRef(lookId);
   const lensRef = useRef(lensMm);
   const groundedRef = useRef(grounded);
@@ -215,12 +231,12 @@ export default function LocalSurgery() {
   useEffect(() => { qualityRef.current = resolvedQuality; }, [resolvedQuality]);
   useEffect(() => { qualitySettingRef.current = qualitySetting; }, [qualitySetting]);
 
-  // Sync anomaly parameter changes to world engine
   useEffect(() => {
     const w = worldRef.current;
     if (!w) return;
     w.updateWormhole(wormholeConfigForMode({ pavilionWalls, waistRatio, lengthFactor, gluing }));
     w.updateRP3(rp3ConfigForMode({ pavilionWalls: false, waistRatio, lengthFactor }));
+    w.updateFlatMirror({ gluing });
     refreshDiagnostics();
   }, [gluing, waistRatio, lengthFactor, pavilionWalls, refreshDiagnostics]);
 
@@ -238,7 +254,20 @@ export default function LocalSurgery() {
     refreshDiagnostics();
   }, [pillarMode, deficitDeg, refreshDiagnostics]);
 
-  // User switches anomaly family -> reset to clean courtyard vantage point for that anomaly
+  useEffect(() => {
+    const w = worldRef.current;
+    if (!w) return;
+    w.updateScrew({ burgersH });
+    refreshDiagnostics();
+  }, [burgersH, refreshDiagnostics]);
+
+  useEffect(() => {
+    const w = worldRef.current;
+    if (!w) return;
+    w.updateScalePortal({ scaleFactor });
+    refreshDiagnostics();
+  }, [scaleFactor, refreshDiagnostics]);
+
   const handleSelectAnomaly = useCallback((next: AnomalyKind) => {
     setAnomalyKind(next);
     const w = worldRef.current;
@@ -252,13 +281,10 @@ export default function LocalSurgery() {
     const w = worldRef.current;
     if (!w) return;
     w.updatePillar({ mode: next });
-    if (w.anomalyKind === 'pillar') {
-      w.setAnomalyKind('pillar');
-    }
+    if (w.anomalyKind === 'pillar') w.setAnomalyKind('pillar');
     refreshDiagnostics();
   }, [refreshDiagnostics]);
 
-  // Actions
   const handleDropMarker = useCallback(() => {
     const w = worldRef.current;
     if (!w) return;
@@ -281,7 +307,6 @@ export default function LocalSurgery() {
     refreshDiagnostics();
   }, [refreshDiagnostics]);
 
-  // Keyboard controls (WASD / Arrows + E/Q fly + M drop marker)
   useEffect(() => {
     const keyMap: Record<string, MoveKey> = {
       KeyW: 'fwd', ArrowUp: 'fwd',
@@ -325,7 +350,6 @@ export default function LocalSurgery() {
     };
   }, [handleDropMarker]);
 
-  // WebGL2 full-screen geodesic ray-tracer mounted inside the immersive stage
   const [mountEl, setMountEl] = useState<HTMLDivElement | null>(null);
   const dragRef = useRef<{ active: boolean; id: number; x: number; y: number }>({
     active: false, id: -1, x: 0, y: 0,
@@ -455,7 +479,10 @@ export default function LocalSurgery() {
       uniforms.uThFwdEll.value = basis.thFwdEll;
       uniforms.uThFwdPerp.value.set(basis.thFwdPerp[0], basis.thFwdPerp[1], basis.thFwdPerp[2]);
 
-      // Push active anomaly uniforms cleanly
+      // Push active anomaly uniforms
+      uniforms.uPavilionWalls.value = 0.0;
+      uniforms.uCamSheet.value = 0.0;
+
       if (kind === 'wormhole') {
         const wh = world.wormhole;
         const co = wh.coeffs;
@@ -471,7 +498,6 @@ export default function LocalSurgery() {
         uniforms.uGluing.value.set(gSign[0], gSign[1], gSign[2]);
         uniforms.uPavilionWalls.value = cfg.pavilionWalls ? 1.0 : 0.0;
         uniforms.uAperture.value = cfg.corridorAperture;
-        uniforms.uCamSheet.value = 0.0;
       } else if (kind === 'rp3') {
         const rp3 = world.rp3;
         const co = rp3.coeffs;
@@ -484,8 +510,6 @@ export default function LocalSurgery() {
         uniforms.uHalfL.value = co.halfLength;
         uniforms.uPolyABC.value.set(co.a, co.b, co.c);
         uniforms.uGluing.value.set(-1, -1, -1);
-        uniforms.uPavilionWalls.value = 0.0;
-        uniforms.uCamSheet.value = 0.0;
       } else if (kind === 'bag') {
         const bag = world.bag;
         const co = bag.coeffs;
@@ -497,15 +521,37 @@ export default function LocalSurgery() {
         uniforms.uRMin.value = co.rNeck;
         uniforms.uBagParams.value.set(co.bellyR, co.rNeck, co.ell1, co.lCap);
         uniforms.uBagParams2.value.set(co.ell2, co.lOut, co.lTotal, co.dR);
-        uniforms.uPavilionWalls.value = 0.0;
-        uniforms.uCamSheet.value = 0.0;
-      } else {
+      } else if (kind === 'pillar') {
         const pil = world.pillar;
         uniforms.uAnomalyKind.value = pil.mode === 'branch' ? 3.0 : 4.0;
         uniforms.uPillarCore.value = pil.coreRadius;
         uniforms.uDeficitRad.value = (pil.deficitDeg * Math.PI) / 180;
         uniforms.uCamSheet.value = state.sheet;
-        uniforms.uPavilionWalls.value = 0.0;
+      } else if (kind === 'ring') {
+        const rg = world.ring;
+        uniforms.uAnomalyKind.value = 5.0;
+        uniforms.uRingParams.value.set(rg.radius, rg.rimWidth, rg.center[1]);
+        uniforms.uCamSheet.value = state.sheet;
+      } else if (kind === 'screw') {
+        const sc = world.screw;
+        uniforms.uAnomalyKind.value = 6.0;
+        uniforms.uPillarCore.value = sc.coreRadius;
+        uniforms.uScrewH.value = sc.burgersH;
+      } else if (kind === 'scale-portal') {
+        const sp = world.scalePortal;
+        const lam = Math.max(1.25, Math.min(3.5, sp.scaleFactor));
+        uniforms.uAnomalyKind.value = 7.0;
+        uniforms.uDoorA.value.set(sp.zA, sp.halfWA, sp.heightA);
+        uniforms.uDoorB.value.set(sp.zB, sp.halfWA / lam, sp.heightA / lam);
+        uniforms.uDoorScale.value = lam;
+        uniforms.uDoorMirror.value = 1.0;
+      } else {
+        const fm = world.flatMirror;
+        uniforms.uAnomalyKind.value = 8.0;
+        uniforms.uDoorA.value.set(fm.zA, fm.halfW, fm.height);
+        uniforms.uDoorB.value.set(fm.zB, fm.halfW, fm.height);
+        uniforms.uDoorScale.value = 1.0;
+        uniforms.uDoorMirror.value = fm.gluing === 'non-orientable' ? -1.0 : 1.0;
       }
 
       uniforms.uShowCritRing.value = showCritRingRef.current ? 1 : 0;
@@ -526,6 +572,7 @@ export default function LocalSurgery() {
         uniforms.uMarkerFwd.value[i].set(m.fwd[0], m.fwd[1], m.fwd[2]);
         uniforms.uMarkerRight.value[i].set(m.right[0], m.right[1], m.right[2]);
         uniforms.uMarkerSheet.value[i] = m.sheet;
+        uniforms.uMarkerScale.value[i] = m.scale;
       }
 
       renderer.render(scene, camera);
@@ -554,7 +601,6 @@ export default function LocalSurgery() {
     };
   }, [mountEl]);
 
-  // Pointer-drag look handlers
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -572,12 +618,9 @@ export default function LocalSurgery() {
   }, []);
 
   const onPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragRef.current.id === e.pointerId) {
-      dragRef.current.active = false;
-    }
+    if (dragRef.current.id === e.pointerId) dragRef.current.active = false;
   }, []);
 
-  // Touch/mouse D-pad helper
   const holdKey = (key: MoveKey) => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.stopPropagation();
@@ -588,15 +631,10 @@ export default function LocalSurgery() {
       e.stopPropagation();
       keysRef.current[key] = false;
     },
-    onPointerCancel: () => {
-      keysRef.current[key] = false;
-    },
-    onPointerLeave: () => {
-      keysRef.current[key] = false;
-    },
+    onPointerCancel: () => { keysRef.current[key] = false; },
+    onPointerLeave: () => { keysRef.current[key] = false; },
   });
 
-  // Scene-matched chrome CSS custom properties
   const activeLook = SURGERY_LOOKS[lookId];
   const rootStyle = useMemo<React.CSSProperties>(() => {
     const ch = activeLook.chrome;
@@ -625,7 +663,6 @@ export default function LocalSurgery() {
     };
   }, [activeLook]);
 
-  // ── Panels ─────────────────────────────────────────────────────────────
   const w = worldRef.current!;
   const activeROut = anomalyKind === 'wormhole' && pavilionWalls ? ROOM_R_OUT : NAKED_R_OUT;
   const activeRMin = Math.max(0.08, Math.min(activeROut - 0.08, activeROut * waistRatio));
@@ -704,6 +741,23 @@ export default function LocalSurgery() {
         </>
       )}
 
+      {anomalyKind === 'flat-mirror' && (
+        <>
+          <Pills
+            label="Gluing across doorway"
+            options={[
+              { value: 'non-orientable', label: 'Non-orientable' },
+              { value: 'orientable', label: 'Orientable' },
+            ]}
+            value={gluing}
+            onChange={(v) => setGluing(v as WormholeGluing)}
+          />
+          <Note>
+            Visser thin-shell handle: two freestanding bronze frames with <strong>zero lensing</strong>. Look straight through at the razor-sharp mirrored courtyard, step through to flip left and right, or walk right around the frame.
+          </Note>
+        </>
+      )}
+
       {anomalyKind === 'rp3' && (
         <>
           <Pills
@@ -767,6 +821,46 @@ export default function LocalSurgery() {
         </>
       )}
 
+      {anomalyKind === 'scale-portal' && (
+        <>
+          <Slider
+            label="Scale ratio (λ)"
+            value={scaleFactor}
+            min={1.5}
+            max={3.0}
+            step={0.1}
+            onChange={setScaleFactor}
+            format={(v) => `${v.toFixed(1)}× (shrink 1/${v.toFixed(1)})`}
+          />
+          <Note>
+            Walk through the large South doorway (A) to emerge from the small North doorway (B) <strong>{scaleFactor.toFixed(1)}× smaller</strong> (current scale: <strong>{diag.walkerScale.toFixed(2)}×</strong>). Drop an <strong>F</strong> marker, shrink, walk around, and drop a tiny marker right beside it!
+          </Note>
+        </>
+      )}
+
+      {anomalyKind === 'ring' && (
+        <Note>
+          Strictly flat space everywhere off the bronze wire (<strong>zero lensing</strong>). Walk <strong>around</strong> the hoop and stay on Sheet 1; step <strong>straight through</strong> the hoop into Sheet 2 (Jade Sanctuary), then turn around and look back through the hoop!
+        </Note>
+      )}
+
+      {anomalyKind === 'screw' && (
+        <>
+          <Slider
+            label="Story height (H)"
+            value={burgersH}
+            min={2.8}
+            max={4.8}
+            step={0.2}
+            onChange={setBurgersH}
+            format={(v) => `${v.toFixed(1)} m / turn`}
+          />
+          <Note>
+            Strictly flat horizontal gallery around a central well — no stairs, no ramp. Drop a marker (<strong>M</strong>), walk a flat counter-clockwise circle around the column, and look over the railing straight down onto your marker <strong>one story below</strong> (floor {diag.story > 0 ? `+${diag.story}` : diag.story})!
+          </Note>
+        </>
+      )}
+
       {anomalyKind === 'pillar' && (
         <>
           <Pills
@@ -792,7 +886,7 @@ export default function LocalSurgery() {
           <Note>
             {pillarMode === 'branch'
               ? 'Strictly flat space around the marble column. Circle it once to cross onto Sheet 2 (different monuments, and Sheet-1 markers vanish); circle a second time to return.'
-              : `Strictly flat space with a ${deficitDeg}° wedge excised behind the column and reglued. Look past the column to see double images of the Clock Tower & Armillary Spire, or walk around it in ${360 - deficitDeg}°.`}
+              : `Strictly flat space with a ${deficitDeg}° wedge excised behind the column and reglued. Look past the column to see double images of the Clock Tower, or walk around it in ${360 - deficitDeg}°.`}
           </Note>
         </>
       )}
@@ -820,7 +914,7 @@ export default function LocalSurgery() {
         format={(v) => `${v.toFixed(1)} m/s`}
       />
       <Note>
-        <strong>WASD / Arrows</strong> move, drag to look, <strong>M</strong> drops a chiral <strong>F</strong> marker on the courtyard paving.
+        <strong>WASD / Arrows</strong> move, drag to look, <strong>M</strong> drops a chiral <strong>F</strong> marker on the current floor at your current scale &amp; sheet.
       </Note>
     </>
   );
@@ -875,6 +969,10 @@ export default function LocalSurgery() {
       rp3Coeffs={w.rp3.coeffs}
       bagCoeffs={w.bag.coeffs}
       pillarConfig={w.pillar}
+      ringConfig={w.ring}
+      screwConfig={w.screw}
+      scalePortalConfig={w.scalePortal}
+      flatMirrorConfig={w.flatMirror}
       mouthA={wh.config.mouthACenter}
       mouthB={wh.config.mouthBCenter}
       gluing={gluing}
@@ -895,15 +993,23 @@ export default function LocalSurgery() {
     { id: 'quality', title: 'Detail', arch: 'quality', node: qualityNode, estHeight: 140 },
   ];
 
-  const stageHint = anomalyKind === 'pillar'
-    ? (pillarMode === 'branch'
-      ? 'Drag to look · WASD walk around the marble column · press M to drop a marker on Sheet 1'
-      : 'Drag to look · WASD walk around the column in fewer than 360° · watch double images behind it')
-    : anomalyKind === 'bag'
-      ? 'Drag to look · WASD walk straight into the 3 m sphere to step inside the vaulted rotunda'
-      : anomalyKind === 'rp3'
-        ? 'Drag to look · WASD walk straight through the sphere to emerge upside down'
-        : 'Drag to look · WASD / arrows walk · press M to drop a marker · walk through the portal';
+  const stageHint = anomalyKind === 'ring'
+    ? 'Drag to look · WASD walk straight through the bronze hoop into Sheet 2, or around the outside'
+    : anomalyKind === 'screw'
+      ? 'Drag to look · press M to drop a marker, then walk a flat circle around the well to climb a story'
+      : anomalyKind === 'scale-portal'
+        ? 'Drag to look · walk through the large doorway to shrink 2×, then walk back around to compare'
+        : anomalyKind === 'flat-mirror'
+          ? 'Drag to look · step through the bronze frame to mirror left/right with zero lensing'
+          : anomalyKind === 'pillar'
+            ? (pillarMode === 'branch'
+              ? 'Drag to look · WASD walk around the marble column · press M to drop a marker on Sheet 1'
+              : 'Drag to look · WASD walk around the column in fewer than 360° · watch double images behind it')
+            : anomalyKind === 'bag'
+              ? 'Drag to look · WASD walk straight into the 3 m sphere to step inside the vaulted rotunda'
+              : anomalyKind === 'rp3'
+                ? 'Drag to look · WASD walk straight through the sphere to emerge upside down'
+                : 'Drag to look · WASD / arrows walk · press M to drop a marker · walk through the portal';
 
   const views: ViewDef[] = [
     {

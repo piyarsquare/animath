@@ -6,6 +6,9 @@ import {
 } from './math/throatMetric';
 import { evalBagRadius, type BagProfileCoeffs } from './math/bagAnomaly';
 import type { PillarConfig } from './math/pillarAnomaly';
+import type { RingConfig } from './math/ringAnomaly';
+import type { ScrewConfig } from './math/screwAnomaly';
+import type { FlatMirrorConfig, ScalePortalConfig } from './math/flatPortalAnomaly';
 import {
   COURTYARD_HALF,
   PAVILION_BOUNDS,
@@ -23,6 +26,10 @@ export interface DiagnosticViewProps {
   rp3Coeffs: ThroatProfileCoeffs;
   bagCoeffs: BagProfileCoeffs;
   pillarConfig: PillarConfig;
+  ringConfig: RingConfig;
+  screwConfig: ScrewConfig;
+  scalePortalConfig: ScalePortalConfig;
+  flatMirrorConfig: FlatMirrorConfig;
   mouthA: Vec3;
   mouthB: Vec3;
   gluing: WormholeGluing;
@@ -34,14 +41,13 @@ export interface DiagnosticViewProps {
   onToggleRayFan: (on: boolean) => void;
 }
 
-/**
- * Separate mathematical diagnostic view (hidden in the default subjective
- * Explore layout). Reveals the exact surgery geometry for every anomaly:
- *   - Mirror Wormhole: 2 mouths, hourglass r(ell), det ±1 handedness
- *   - RP^3 Antipodal Sphere: 1 mouth, antipodal throat r(ell), upright vs inverted 180°
- *   - Bigger-Inside Bubble: 1 mouth, Wheeler Bag-of-Gold bulb profile & volume ratio
- *   - Pillar (2-Sheet Branch / Cosmic String): central column, branch cut / excised wedge, sheet / holonomy
- */
+const STORY_COLORS = ['#c4452b', '#2663c2', '#179972', '#c48b22'];
+
+function storyHex(story: number): string {
+  const idx = ((story % 4) + 4) % 4;
+  return STORY_COLORS[idx];
+}
+
 export default function DiagnosticView({
   anomalyKind,
   snapshot,
@@ -49,6 +55,10 @@ export default function DiagnosticView({
   rp3Coeffs,
   bagCoeffs,
   pillarConfig,
+  ringConfig,
+  screwConfig,
+  scalePortalConfig,
+  flatMirrorConfig,
   mouthA,
   mouthB,
   gluing,
@@ -59,18 +69,24 @@ export default function DiagnosticView({
   showRayFan,
   onToggleRayFan,
 }: DiagnosticViewProps) {
-  // Map exterior courtyard [-18, +18] x [-18, +18] -> SVG [10, 210] x [10, 210]
   const mapX = (x: number) => 110 + (x / (COURTYARD_HALF + 1)) * 96;
   const mapZ = (z: number) => 110 + (z / (COURTYARD_HALF + 1)) * 96;
   const mapR = (r: number) => (r / (COURTYARD_HALF + 1)) * 96;
 
-  // Color-code trail segments per anomaly state
+  const isCosmic = anomalyKind === 'pillar' && pillarConfig.mode === 'cosmic-string';
+  const isBranch = anomalyKind === 'pillar' && pillarConfig.mode === 'branch';
+  const hasSheets = isBranch || anomalyKind === 'ring';
+
   const trailColor = (pt: TrailPoint): string => {
-    if (anomalyKind === 'wormhole') return pt.handedness > 0 ? '#4ca3e8' : '#e85a8f';
+    if (anomalyKind === 'wormhole' || anomalyKind === 'flat-mirror') {
+      return pt.handedness > 0 ? '#4ca3e8' : '#e85a8f';
+    }
     if (anomalyKind === 'rp3') return pt.inverted ? '#b56ae8' : '#4ca3e8';
     if (anomalyKind === 'bag') return pt.chartKind === 'throat' ? '#d8983e' : '#4ca3e8';
-    if (anomalyKind === 'pillar' && pillarConfig.mode === 'branch') {
-      return pt.sheet === 1 ? '#18a885' : '#4ca3e8';
+    if (hasSheets) return pt.sheet === 1 ? '#18a885' : '#4ca3e8';
+    if (anomalyKind === 'screw') return storyHex(pt.story);
+    if (anomalyKind === 'scale-portal') {
+      return pt.scale < 0.85 ? '#e0861c' : pt.scale > 1.15 ? '#b56ae8' : '#4ca3e8';
     }
     return '#4ca3e8';
   };
@@ -101,7 +117,6 @@ export default function DiagnosticView({
     trailSegments.push({ pts: curPts, color: curCol });
   }
 
-  // Header title & semantic status badge
   let diagTitle: string;
   let badgeText: string;
   let badgeClass: string;
@@ -110,16 +125,35 @@ export default function DiagnosticView({
     const isMirrored = snapshot.handedness < 0;
     badgeText = isMirrored ? 'MIRRORED (det −1)' : 'ORIGINAL (det +1)';
     badgeClass = isMirrored ? 'is-mirrored' : 'is-original';
+  } else if (anomalyKind === 'flat-mirror') {
+    diagTitle = flatMirrorConfig.gluing === 'non-orientable' ? 'Thin-Shell Mirror Door' : 'Thin-Shell Flat Door';
+    const isMirrored = snapshot.handedness < 0;
+    badgeText = isMirrored ? 'MIRRORED (flat)' : 'ORIGINAL (flat)';
+    badgeClass = isMirrored ? 'is-mirrored' : 'is-original';
   } else if (anomalyKind === 'rp3') {
     diagTitle = 'ℝ³ # ℝP³ (Antipodal)';
     badgeText = snapshot.inverted ? 'INVERTED 180° (det +1)' : 'UPRIGHT (det +1)';
     badgeClass = snapshot.inverted ? 'is-inverted' : 'is-original';
   } else if (anomalyKind === 'bag') {
-    const vr = snapshot.volumeRatio ? Math.round(snapshot.volumeRatio) : 65;
+    const vr = snapshot.volumeRatio ? Math.round(snapshot.volumeRatio) : 71;
     diagTitle = 'Wheeler Bag of Gold';
     badgeText = snapshot.chartKind === 'throat' ? `INSIDE DOME (${vr}× vol)` : `EXTERIOR (${vr}× inside)`;
     badgeClass = snapshot.chartKind === 'throat' ? 'is-bag' : 'is-original';
-  } else if (pillarConfig.mode === 'branch') {
+  } else if (anomalyKind === 'scale-portal') {
+    diagTitle = `Similarity Surgery (${scalePortalConfig.scaleFactor.toFixed(1)}×)`;
+    const sc = snapshot.walkerScale;
+    badgeText = `SCALE ${sc >= 1 ? sc.toFixed(sc % 1 === 0 ? 0 : 2) : sc.toFixed(2)}×`;
+    badgeClass = sc < 0.9 ? 'is-bag' : sc > 1.1 ? 'is-inverted' : 'is-original';
+  } else if (anomalyKind === 'ring') {
+    diagTitle = '2-Sheet Branched Ring';
+    badgeText = snapshot.sheet === 1 ? 'SHEET 2 (Jade)' : 'SHEET 1 (Sunlit)';
+    badgeClass = snapshot.sheet === 1 ? 'is-sheet2' : 'is-original';
+  } else if (anomalyKind === 'screw') {
+    diagTitle = `Screw Dislocation (H = ${screwConfig.burgersH.toFixed(1)}m)`;
+    const st = snapshot.story;
+    badgeText = st === 0 ? 'FLOOR 0 (Ground)' : `FLOOR ${st > 0 ? '+' : ''}${st} (${(st * screwConfig.burgersH).toFixed(1)}m)`;
+    badgeClass = st > 0 ? 'is-sheet2' : st < 0 ? 'is-bag' : 'is-original';
+  } else if (isBranch) {
     diagTitle = '2-Sheet Branched Cover';
     badgeText = snapshot.sheet === 1 ? 'SHEET 2 (Jade)' : 'SHEET 1 (Sunlit)';
     badgeClass = snapshot.sheet === 1 ? 'is-sheet2' : 'is-original';
@@ -130,28 +164,20 @@ export default function DiagnosticView({
     badgeClass = hDeg !== 0 ? 'is-bag' : 'is-original';
   }
 
-  const isCosmic = anomalyKind === 'pillar' && pillarConfig.mode === 'cosmic-string';
-  const isBranch = anomalyKind === 'pillar' && pillarConfig.mode === 'branch';
-
-  // Cosmic-string excised wedge SVG polygon (theta = atan2(x, z), |theta| > pi - deficit/2)
+  // Cosmic-string excised wedge polygon
   const defRad = (pillarConfig.deficitDeg * Math.PI) / 180;
   const thetaLim = Math.PI - 0.5 * defRad;
   const wedgeR = COURTYARD_HALF;
-  const wxPos = Math.sin(thetaLim) * wedgeR;
-  const wzPos = Math.cos(thetaLim) * wedgeR;
-  const wxNeg = Math.sin(-thetaLim) * wedgeR;
-  const wzNeg = Math.cos(-thetaLim) * wedgeR;
   const wedgePath = isCosmic
-    ? `M ${mapX(0).toFixed(1)} ${mapZ(0).toFixed(1)} L ${mapX(wxPos).toFixed(1)} ${mapZ(wzPos).toFixed(1)} A ${mapR(wedgeR).toFixed(1)} ${mapR(wedgeR).toFixed(1)} 0 0 0 ${mapX(wxNeg).toFixed(1)} ${mapZ(wzNeg).toFixed(1)} Z`
+    ? `M ${mapX(0).toFixed(1)} ${mapZ(0).toFixed(1)} L ${mapX(Math.sin(thetaLim) * wedgeR).toFixed(1)} ${mapZ(Math.cos(thetaLim) * wedgeR).toFixed(1)} A ${mapR(wedgeR).toFixed(1)} ${mapR(wedgeR).toFixed(1)} 0 0 0 ${mapX(Math.sin(-thetaLim) * wedgeR).toFixed(1)} ${mapZ(Math.cos(-thetaLim) * wedgeR).toFixed(1)} Z`
     : '';
 
-  // Active throat profile for Wormhole or RP^3
+  // Throat profile for Wormhole / RP^3
   const throatCoeffs = anomalyKind === 'rp3' ? rp3Coeffs : wormholeCoeffs;
   const L = throatCoeffs.halfLength;
   const rOut = throatCoeffs.rOut;
   const rMin = throatCoeffs.rMin;
 
-  // Profile SVG geometry for Wormhole / RP^3
   const profW = 184;
   const profX0 = 18;
   const profMidY = 60;
@@ -161,9 +187,8 @@ export default function DiagnosticView({
   const upperPts: string[] = [];
   const lowerPts: string[] = [];
   if (anomalyKind === 'wormhole' || anomalyKind === 'rp3') {
-    const N = 48;
-    for (let i = 0; i <= N; i++) {
-      const ell = -L + (2 * L * i) / N;
+    for (let i = 0; i <= 48; i++) {
+      const ell = -L + (2 * L * i) / 48;
       const { r } = evalThroatRadius(throatCoeffs, ell);
       const x = profX(ell);
       upperPts.push(`${x.toFixed(1)},${(profMidY - r * profScaleY).toFixed(1)}`);
@@ -172,15 +197,14 @@ export default function DiagnosticView({
   }
   const throatFill = `${upperPts.join(' ')} ${[...lowerPts].reverse().join(' ')}`;
 
-  // Bag-of-Gold bulb profile SVG geometry over ell in [0, lTotal]
+  // Bag bulb profile
   const bagScaleY = 42 / Math.max(1, bagCoeffs.bellyR);
   const bagX = (ell: number) => profX0 + (ell / bagCoeffs.lTotal) * profW;
   const bagUpper: string[] = [];
   const bagLower: string[] = [];
   if (anomalyKind === 'bag') {
-    const N = 56;
-    for (let i = 0; i <= N; i++) {
-      const ell = (bagCoeffs.lTotal * i) / N;
+    for (let i = 0; i <= 56; i++) {
+      const ell = (bagCoeffs.lTotal * i) / 56;
       const { r } = evalBagRadius(bagCoeffs, ell);
       const x = bagX(ell);
       bagUpper.push(`${x.toFixed(1)},${(profMidY - r * bagScaleY).toFixed(1)}`);
@@ -189,16 +213,22 @@ export default function DiagnosticView({
   }
   const bagFill = `${bagUpper.join(' ')} ${[...bagLower].reverse().join(' ')}`;
 
-  // Walker dot color
-  const walkerColor = anomalyKind === 'wormhole'
+  const walkerColor = anomalyKind === 'wormhole' || anomalyKind === 'flat-mirror'
     ? (snapshot.handedness < 0 ? '#e85a8f' : '#4ca3e8')
     : anomalyKind === 'rp3'
       ? (snapshot.inverted ? '#b56ae8' : '#4ca3e8')
       : anomalyKind === 'bag'
         ? (snapshot.chartKind === 'throat' ? '#d8983e' : '#4ca3e8')
-        : (snapshot.sheet === 1 ? '#18a885' : '#4ca3e8');
+        : hasSheets
+          ? (snapshot.sheet === 1 ? '#18a885' : '#4ca3e8')
+          : anomalyKind === 'screw'
+            ? storyHex(snapshot.story)
+            : anomalyKind === 'scale-portal'
+              ? (snapshot.walkerScale < 0.9 ? '#e0861c' : snapshot.walkerScale > 1.1 ? '#b56ae8' : '#4ca3e8')
+              : '#4ca3e8';
 
   const kWaist = meridionalCurvature(throatCoeffs, 0);
+  const scaleLam = scalePortalConfig.scaleFactor;
 
   return (
     <div className="ls-diag">
@@ -210,7 +240,7 @@ export default function DiagnosticView({
         <div className={`ls-diag-badge ${badgeClass}`}>{badgeText}</div>
       </div>
 
-      {/* 1. Top-down courtyard map + live bent geodesic ray fan */}
+      {/* 1. Top-down exterior chart map + live bent light-ray bundle */}
       <div className="ls-diag-block">
         <div className="ls-diag-row">
           <div className="ls-diag-label">Exterior chart ℝ³ (top-down · North ↑)</div>
@@ -225,27 +255,25 @@ export default function DiagnosticView({
         </div>
         <svg viewBox="0 0 220 220" className="ls-diag-svg" aria-label="Courtyard map">
           {isCosmic ? (
-            <circle
-              cx={mapX(0)}
-              cy={mapZ(0)}
-              r={mapR(COURTYARD_HALF)}
-              fill="rgba(128,128,128,0.08)"
-              stroke="currentColor"
-              strokeOpacity="0.28"
-            />
+            <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(COURTYARD_HALF)} fill="rgba(128,128,128,0.08)" stroke="currentColor" strokeOpacity="0.28" />
+          ) : anomalyKind === 'screw' ? (
+            <g>
+              <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(screwConfig.outerRadius)} fill="rgba(128,128,128,0.10)" stroke="currentColor" strokeOpacity="0.34" />
+              <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(screwConfig.wellRadius)} fill="rgba(20,25,35,0.18)" stroke="#b68732" strokeWidth="1.2" />
+            </g>
           ) : (
             <rect x="10" y="10" width="200" height="200" rx="6" fill="rgba(128,128,128,0.08)" stroke="currentColor" strokeOpacity="0.22" />
           )}
 
           {/* Cardinal labels */}
           <text x="110" y="21" textAnchor="middle" className="ls-svg-dim">
-            {isBranch && snapshot.sheet === 1 ? 'N (Sheet 2)' : isCosmic ? 'N (Wedge)' : 'N (HELLO)'}
+            {hasSheets && snapshot.sheet === 1 ? 'N (Sheet 2)' : isCosmic ? 'N (Wedge)' : anomalyKind === 'screw' ? 'N (Shift ±H)' : 'N (HELLO)'}
           </text>
           <text x="110" y="205" textAnchor="middle" className="ls-svg-dim">S (Start)</text>
           <text x="16" y="113" textAnchor="start" className="ls-svg-dim">W</text>
           <text x="204" y="113" textAnchor="end" className="ls-svg-dim">E</text>
 
-          {/* Cosmic-string shaded excised wedge */}
+          {/* Cosmic-string excised wedge */}
           {isCosmic && (
             <g>
               <path d={wedgePath} fill="rgba(224, 96, 56, 0.22)" stroke="#e06038" strokeWidth="1.2" strokeDasharray="3 2" />
@@ -255,8 +283,13 @@ export default function DiagnosticView({
             </g>
           )}
 
-          {/* Landmarks (Sheet 1 vs Sheet 2 for Branched Pillar) */}
-          {!(isBranch && snapshot.sheet === 1) ? (
+          {/* Landmarks */}
+          {anomalyKind === 'screw' ? (
+            <>
+              <rect x={mapX(-17.0)} y={mapZ(-2.0)} width={mapR(3.2)} height={mapR(4.0)} fill="#b8543c" fillOpacity="0.65" rx="2" />
+              <circle cx={mapX(14.8)} cy={mapZ(1.5)} r={mapR(0.8)} fill="#c49a3a" fillOpacity="0.8" />
+            </>
+          ) : !(hasSheets && snapshot.sheet === 1) ? (
             <>
               <rect x={mapX(-11.1)} y={mapZ(-3.6)} width={mapR(3.2)} height={mapR(3.2)} fill="#b8543c" fillOpacity="0.55" rx="2" />
               <rect x={mapX(8.3)} y={mapZ(0.3)} width={mapR(2.4)} height={mapR(2.4)} fill="#c49a3a" fillOpacity="0.65" rx="2" />
@@ -276,7 +309,7 @@ export default function DiagnosticView({
             </>
           )}
 
-          {/* Pavilion footprint (Wormhole + Stone Room only) */}
+          {/* Pavilion footprint */}
           {anomalyKind === 'wormhole' && pavilionWalls && (
             <rect
               x={mapX(-PAVILION_BOUNDS.outerHalfX)}
@@ -291,7 +324,7 @@ export default function DiagnosticView({
             />
           )}
 
-          {/* Anomaly surgery region geometry */}
+          {/* Surgery geometry overlays */}
           {anomalyKind === 'wormhole' && (
             <>
               <circle cx={mapX(mouthA[0])} cy={mapZ(mouthA[2])} r={mapR(rOut)} fill="rgba(218, 134, 52, 0.14)" stroke="#d88534" strokeWidth="1.5" />
@@ -313,7 +346,6 @@ export default function DiagnosticView({
 
           {anomalyKind === 'bag' && (
             <>
-              {/* Dashed phantom outline showing how wide the interior belly would be if unrolled flat! */}
               <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(bagCoeffs.bellyR)} fill="rgba(216, 152, 62, 0.07)" stroke="#d8983e" strokeOpacity="0.4" strokeWidth="0.9" strokeDasharray="3 2" />
               <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(bagCoeffs.rOut)} fill="rgba(216, 152, 62, 0.18)" stroke="#d8983e" strokeWidth="1.6" />
               <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(bagCoeffs.rNeck)} fill="none" stroke="#d8a234" strokeOpacity="0.7" strokeWidth="0.9" strokeDasharray="2 2" />
@@ -321,14 +353,45 @@ export default function DiagnosticView({
             </>
           )}
 
-          {anomalyKind === 'pillar' && (
+          {anomalyKind === 'ring' && (
+            <g>
+              <line
+                x1={mapX(-ringConfig.radius)}
+                y1={mapZ(0)}
+                x2={mapX(ringConfig.radius)}
+                y2={mapZ(0)}
+                stroke="#18a885"
+                strokeWidth="3"
+                strokeLinecap="round"
+              />
+              <circle cx={mapX(-ringConfig.radius)} cy={mapZ(0)} r="3.2" fill="#c69334" stroke="#3a2c1c" strokeWidth="1" />
+              <circle cx={mapX(ringConfig.radius)} cy={mapZ(0)} r="3.2" fill="#c69334" stroke="#3a2c1c" strokeWidth="1" />
+            </g>
+          )}
+
+          {(anomalyKind === 'scale-portal' || anomalyKind === 'flat-mirror') && (() => {
+            const zA = anomalyKind === 'scale-portal' ? scalePortalConfig.zA : flatMirrorConfig.zA;
+            const zB = anomalyKind === 'scale-portal' ? scalePortalConfig.zB : flatMirrorConfig.zB;
+            const wA = anomalyKind === 'scale-portal' ? scalePortalConfig.halfWA : flatMirrorConfig.halfW;
+            const wB = anomalyKind === 'scale-portal' ? scalePortalConfig.halfWA / scaleLam : flatMirrorConfig.halfW;
+            return (
+              <g>
+                <line x1={mapX(-wA)} y1={mapZ(zA)} x2={mapX(wA)} y2={mapZ(zA)} stroke="#d88534" strokeWidth="3.2" strokeLinecap="round" />
+                <line x1={mapX(-wB)} y1={mapZ(zB)} x2={mapX(wB)} y2={mapZ(zB)} stroke="#4492da" strokeWidth="3.2" strokeLinecap="round" />
+                <text x={mapX(wA) + 6} y={mapZ(zA) + 3} className="ls-svg-dim">A</text>
+                <text x={mapX(wB) + 6} y={mapZ(zB) + 3} className="ls-svg-dim">B</text>
+              </g>
+            );
+          })()}
+
+          {(anomalyKind === 'pillar' || anomalyKind === 'screw') && (
             <>
-              {isBranch && (
+              {(isBranch || anomalyKind === 'screw') && (
                 <line
                   x1={mapX(0)}
-                  y1={mapZ(-pillarConfig.coreRadius)}
+                  y1={mapZ(-(anomalyKind === 'screw' ? screwConfig.coreRadius : pillarConfig.coreRadius))}
                   x2={mapX(0)}
-                  y2={mapZ(-COURTYARD_HALF)}
+                  y2={mapZ(-(anomalyKind === 'screw' ? screwConfig.outerRadius : COURTYARD_HALF))}
                   stroke="#18a885"
                   strokeWidth="1.5"
                   strokeDasharray="4 2.5"
@@ -345,7 +408,7 @@ export default function DiagnosticView({
             </>
           )}
 
-          {/* Live geodesic light-ray bundle from camera eye */}
+          {/* Live geodesic light-ray bundle */}
           {showRayFan && rayFan.map((ray, idx) => {
             const stroke = ray.outcome === 'transmitted'
               ? '#189e8c'
@@ -394,15 +457,15 @@ export default function DiagnosticView({
             />
           ))}
 
-          {/* Placed chiral markers */}
+          {/* Placed markers */}
           {markers.map((m) => (
             <g
               key={m.id}
               transform={`translate(${mapX(m.pos[0]).toFixed(1)},${mapZ(m.pos[2]).toFixed(1)})`}
-              opacity={isBranch && m.sheet !== snapshot.sheet ? 0.32 : 1}
+              opacity={hasSheets && m.sheet !== snapshot.sheet ? 0.32 : 1}
             >
               <circle
-                r="3.4"
+                r={Math.max(2.2, Math.min(5.2, 3.4 * Math.sqrt(m.scale)))}
                 fill={m.sheet === 1 ? '#18a885' : (m.handedness > 0 ? '#38c8df' : '#e6528f')}
                 stroke="#1d1b1a"
                 strokeWidth="1"
@@ -422,18 +485,26 @@ export default function DiagnosticView({
         </svg>
         {showRayFan && (
           <div className="ls-diag-legend">
-            {anomalyKind === 'pillar' ? (
-              isBranch ? (
-                <>
-                  <span><i style={{ background: '#189e8c' }} />Crosses onto Sheet 2</span>
-                  <span><i style={{ background: '#888888' }} />Stays on current sheet</span>
-                </>
-              ) : (
-                <>
-                  <span><i style={{ background: '#e0861c' }} />Jumps wedge (±{pillarConfig.deficitDeg}°)</span>
-                  <span><i style={{ background: '#888888' }} />Direct flat ray</span>
-                </>
-              )
+            {anomalyKind === 'ring' || isBranch ? (
+              <>
+                <span><i style={{ background: '#189e8c' }} />Crosses onto Sheet 2</span>
+                <span><i style={{ background: '#888888' }} />Stays on current sheet</span>
+              </>
+            ) : anomalyKind === 'screw' ? (
+              <>
+                <span><i style={{ background: '#189e8c' }} />Shifts story (±H)</span>
+                <span><i style={{ background: '#888888' }} />Same story</span>
+              </>
+            ) : anomalyKind === 'scale-portal' || anomalyKind === 'flat-mirror' ? (
+              <>
+                <span><i style={{ background: '#189e8c' }} />Through flat doorway</span>
+                <span><i style={{ background: '#888888' }} />Direct exterior ray</span>
+              </>
+            ) : isCosmic ? (
+              <>
+                <span><i style={{ background: '#e0861c' }} />Jumps wedge (±{pillarConfig.deficitDeg}°)</span>
+                <span><i style={{ background: '#888888' }} />Direct flat ray</span>
+              </>
             ) : anomalyKind === 'bag' ? (
               <>
                 <span><i style={{ background: '#189e8c' }} />Enters dome (b &lt; rₙₑcₖ)</span>
@@ -449,14 +520,12 @@ export default function DiagnosticView({
         )}
       </div>
 
-      {/* 2. Second mathematical diagram: Throat profile / Bag bulb / Pillar angular sector */}
+      {/* 2. Second mathematical diagram */}
       <div className="ls-diag-block">
         {(anomalyKind === 'wormhole' || anomalyKind === 'rp3') && (
           <>
             <div className="ls-diag-label">
-              {anomalyKind === 'rp3'
-                ? 'Antipodal throat r(ℓ) · G = −Id (det +1)'
-                : 'Throat profile r(ℓ) · ds² = dℓ² + r(ℓ)² dΩ²'}
+              {anomalyKind === 'rp3' ? 'Antipodal throat r(ℓ) · G = −Id (det +1)' : 'Throat profile r(ℓ) · ds² = dℓ² + r(ℓ)² dΩ²'}
             </div>
             <svg viewBox="0 0 220 120" className="ls-diag-svg is-profile" aria-label="Throat radial profile">
               <line x1={profX0} y1={profMidY} x2={profX0 + profW} y2={profMidY} stroke="currentColor" strokeOpacity="0.18" strokeDasharray="3 3" />
@@ -469,14 +538,7 @@ export default function DiagnosticView({
               <text x={profX(L)} y={115} textAnchor="middle" className="ls-svg-dim">{anomalyKind === 'rp3' ? '−u (+L)' : 'B (+L)'}</text>
               {snapshot.ell !== null && (
                 <g>
-                  <line
-                    x1={profX(snapshot.ell)}
-                    y1={profMidY - (snapshot.localRadius ?? rMin) * profScaleY}
-                    x2={profX(snapshot.ell)}
-                    y2={profMidY + (snapshot.localRadius ?? rMin) * profScaleY}
-                    stroke="#e85a8f"
-                    strokeWidth="2"
-                  />
+                  <line x1={profX(snapshot.ell)} y1={profMidY - (snapshot.localRadius ?? rMin) * profScaleY} x2={profX(snapshot.ell)} y2={profMidY + (snapshot.localRadius ?? rMin) * profScaleY} stroke="#e85a8f" strokeWidth="2" />
                   <circle cx={profX(snapshot.ell)} cy={profMidY} r="4.5" fill="#e85a8f" stroke="#ffffff" strokeWidth="1.5" />
                 </g>
               )}
@@ -491,10 +553,8 @@ export default function DiagnosticView({
             </div>
             <svg viewBox="0 0 220 120" className="ls-diag-svg is-profile" aria-label="Bag of Gold profile">
               <line x1={profX0} y1={profMidY} x2={profX0 + profW} y2={profMidY} stroke="currentColor" strokeOpacity="0.18" strokeDasharray="3 3" />
-              {/* Reference flat-ball exterior radius bands ±rOut */}
               <line x1={profX0} y1={profMidY - bagCoeffs.rOut * bagScaleY} x2={profX0 + profW} y2={profMidY - bagCoeffs.rOut * bagScaleY} stroke="currentColor" strokeOpacity="0.24" strokeDasharray="2 3" />
               <line x1={profX0} y1={profMidY + bagCoeffs.rOut * bagScaleY} x2={profX0 + profW} y2={profMidY + bagCoeffs.rOut * bagScaleY} stroke="currentColor" strokeOpacity="0.24" strokeDasharray="2 3" />
-              {/* Belly (12 pillars) & neck vertical markers */}
               <line x1={bagX(bagCoeffs.ell1)} y1={14} x2={bagX(bagCoeffs.ell1)} y2={106} stroke="#d8983e" strokeOpacity="0.55" strokeDasharray="2 2" />
               <line x1={bagX(bagCoeffs.ell2)} y1={14} x2={bagX(bagCoeffs.ell2)} y2={106} stroke="#189e8c" strokeOpacity="0.6" strokeDasharray="2 2" />
               <polygon points={bagFill} fill="rgba(216, 152, 62, 0.22)" />
@@ -506,14 +566,7 @@ export default function DiagnosticView({
               <text x={bagX(bagCoeffs.lTotal) - 2} y={115} textAnchor="end" className="ls-svg-dim">R_out</text>
               {snapshot.ell !== null && (
                 <g>
-                  <line
-                    x1={bagX(snapshot.ell)}
-                    y1={profMidY - (snapshot.localRadius ?? bagCoeffs.rNeck) * bagScaleY}
-                    x2={bagX(snapshot.ell)}
-                    y2={profMidY + (snapshot.localRadius ?? bagCoeffs.rNeck) * bagScaleY}
-                    stroke="#e85a8f"
-                    strokeWidth="2"
-                  />
+                  <line x1={bagX(snapshot.ell)} y1={profMidY - (snapshot.localRadius ?? bagCoeffs.rNeck) * bagScaleY} x2={bagX(snapshot.ell)} y2={profMidY + (snapshot.localRadius ?? bagCoeffs.rNeck) * bagScaleY} stroke="#e85a8f" strokeWidth="2" />
                   <circle cx={bagX(snapshot.ell)} cy={profMidY} r="4.5" fill="#e85a8f" stroke="#ffffff" strokeWidth="1.5" />
                 </g>
               )}
@@ -521,54 +574,113 @@ export default function DiagnosticView({
           </>
         )}
 
-        {anomalyKind === 'pillar' && (
+        {(isBranch || anomalyKind === 'ring') && (
           <>
             <div className="ls-diag-label">
-              {isBranch
-                ? 'Angular cover θ ∈ [0, 720°) · 2 sheets glued along North cut'
-                : `Flat cone angle: ${360 - pillarConfig.deficitDeg}° (Δθ = ${pillarConfig.deficitDeg}° excised)`}
+              {anomalyKind === 'ring' ? '2-Sheet cover branched over S¹ hoop (K = 0 off wire)' : 'Angular cover θ ∈ [0, 720°) · 2 sheets glued along North cut'}
             </div>
-            <svg viewBox="0 0 220 90" className="ls-diag-svg is-profile" aria-label="Pillar angular topology">
-              {isBranch ? (
-                <g>
-                  <ellipse cx="70" cy="45" rx="36" ry="26" fill={snapshot.sheet === 0 ? 'rgba(76,163,232,0.22)' : 'rgba(128,128,128,0.08)'} stroke="#4ca3e8" strokeWidth={snapshot.sheet === 0 ? 2.2 : 1.2} />
-                  <ellipse cx="150" cy="45" rx="36" ry="26" fill={snapshot.sheet === 1 ? 'rgba(24,168,133,0.24)' : 'rgba(128,128,128,0.08)'} stroke="#18a885" strokeWidth={snapshot.sheet === 1 ? 2.2 : 1.2} />
-                  <line x1="104" y1="36" x2="116" y2="54" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.5" strokeDasharray="2 2" />
-                  <line x1="104" y1="54" x2="116" y2="36" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.5" strokeDasharray="2 2" />
-                  <text x="70" y="42" textAnchor="middle" className="ls-svg-mouth">Sheet 1</text>
-                  <text x="70" y="55" textAnchor="middle" className="ls-svg-dim">0° .. 360°</text>
-                  <text x="150" y="42" textAnchor="middle" className="ls-svg-mouth">Sheet 2</text>
-                  <text x="150" y="55" textAnchor="middle" className="ls-svg-dim">360° .. 720°</text>
-                </g>
-              ) : (
-                <g>
-                  <circle cx="110" cy="46" r="32" fill="rgba(76,163,232,0.16)" stroke="#4ca3e8" strokeWidth="1.6" />
-                  <path
-                    d={`M 110 46 L ${(110 + Math.sin(thetaLim) * 32).toFixed(1)} ${(46 + Math.cos(thetaLim) * 32).toFixed(1)} A 32 32 0 0 0 ${(110 + Math.sin(-thetaLim) * 32).toFixed(1)} ${(46 + Math.cos(-thetaLim) * 32).toFixed(1)} Z`}
-                    fill="rgba(224, 96, 56, 0.34)"
-                    stroke="#e06038"
-                    strokeWidth="1.4"
-                  />
-                  <circle cx="110" cy="46" r="4" fill="#dfd4c0" stroke="#8c6930" strokeWidth="1.2" />
-                  <text x="110" y="86" textAnchor="middle" className="ls-svg-dim">
-                    Full loop = {360 - pillarConfig.deficitDeg}° · R_y(±{pillarConfig.deficitDeg}°) gluing
-                  </text>
-                </g>
-              )}
+            <svg viewBox="0 0 220 90" className="ls-diag-svg is-profile" aria-label="2-sheet topology">
+              <ellipse cx="70" cy="45" rx="36" ry="26" fill={snapshot.sheet === 0 ? 'rgba(76,163,232,0.22)' : 'rgba(128,128,128,0.08)'} stroke="#4ca3e8" strokeWidth={snapshot.sheet === 0 ? 2.2 : 1.2} />
+              <ellipse cx="150" cy="45" rx="36" ry="26" fill={snapshot.sheet === 1 ? 'rgba(24,168,133,0.24)' : 'rgba(128,128,128,0.08)'} stroke="#18a885" strokeWidth={snapshot.sheet === 1 ? 2.2 : 1.2} />
+              <line x1="104" y1="36" x2="116" y2="54" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.5" strokeDasharray="2 2" />
+              <line x1="104" y1="54" x2="116" y2="36" stroke="currentColor" strokeOpacity="0.65" strokeWidth="1.5" strokeDasharray="2 2" />
+              <text x="70" y="42" textAnchor="middle" className="ls-svg-mouth">Sheet 1</text>
+              <text x="70" y="55" textAnchor="middle" className="ls-svg-dim">Sunlit</text>
+              <text x="150" y="42" textAnchor="middle" className="ls-svg-mouth">Sheet 2</text>
+              <text x="150" y="55" textAnchor="middle" className="ls-svg-dim">Jade</text>
+            </svg>
+          </>
+        )}
+
+        {isCosmic && (
+          <>
+            <div className="ls-diag-label">
+              Flat cone angle: {360 - pillarConfig.deficitDeg}° (Δθ = {pillarConfig.deficitDeg}° excised)
+            </div>
+            <svg viewBox="0 0 220 90" className="ls-diag-svg is-profile" aria-label="Cosmic string cone">
+              <circle cx="110" cy="46" r="32" fill="rgba(76,163,232,0.16)" stroke="#4ca3e8" strokeWidth="1.6" />
+              <path
+                d={`M 110 46 L ${(110 + Math.sin(thetaLim) * 32).toFixed(1)} ${(46 + Math.cos(thetaLim) * 32).toFixed(1)} A 32 32 0 0 0 ${(110 + Math.sin(-thetaLim) * 32).toFixed(1)} ${(46 + Math.cos(-thetaLim) * 32).toFixed(1)} Z`}
+                fill="rgba(224, 96, 56, 0.34)"
+                stroke="#e06038"
+                strokeWidth="1.4"
+              />
+              <circle cx="110" cy="46" r="4" fill="#dfd4c0" stroke="#8c6930" strokeWidth="1.2" />
+              <text x="110" y="86" textAnchor="middle" className="ls-svg-dim">
+                Full loop = {360 - pillarConfig.deficitDeg}° · R_y(±{pillarConfig.deficitDeg}°) gluing
+              </text>
+            </svg>
+          </>
+        )}
+
+        {anomalyKind === 'screw' && (
+          <>
+            <div className="ls-diag-label">
+              Helical floor stack · Burgers vector b = (0, +{screwConfig.burgersH.toFixed(1)} m, 0)
+            </div>
+            <svg viewBox="0 0 220 92" className="ls-diag-svg is-profile" aria-label="Screw dislocation levels">
+              {[-1, 0, 1, 2].map((lvl, idx) => {
+                const y = 74 - idx * 20;
+                const active = snapshot.story === lvl;
+                return (
+                  <g key={lvl}>
+                    <line x1="28" y1={y} x2="178" y2={y - 7} stroke={storyHex(lvl)} strokeWidth={active ? 3.2 : 1.5} strokeOpacity={active ? 1 : 0.45} />
+                    <text x="192" y={y - 3} textAnchor="middle" className="ls-svg-dim" style={{ opacity: active ? 1 : 0.55 }}>
+                      {lvl > 0 ? `+${lvl}` : `${lvl}`}
+                    </text>
+                    {active && <circle cx="104" cy={y - 3.5} r="4.5" fill={storyHex(lvl)} stroke="#ffffff" strokeWidth="1.4" />}
+                  </g>
+                );
+              })}
+              <line x1="104" y1="8" x2="104" y2="84" stroke="#b68732" strokeWidth="2.5" strokeOpacity="0.65" />
+            </svg>
+          </>
+        )}
+
+        {(anomalyKind === 'scale-portal' || anomalyKind === 'flat-mirror') && (
+          <>
+            <div className="ls-diag-label">
+              {anomalyKind === 'scale-portal'
+                ? `Similarity gluing Sim(3) · Portal A = ${scaleLam.toFixed(1)}× Portal B`
+                : 'Visser thin-shell doorway · zero curvature inside frame (K = 0)'}
+            </div>
+            <svg viewBox="0 0 220 92" className="ls-diag-svg is-profile" aria-label="Flat doorway schematic">
+              {/* Portal A rectangle */}
+              <rect x="34" y="16" width="46" height="58" fill="rgba(216,133,52,0.16)" stroke="#d88534" strokeWidth="2.2" rx="2" />
+              <text x="57" y="48" textAnchor="middle" className="ls-svg-mouth">A</text>
+              {/* Portal B rectangle (scaled by 1/lambda in Scale-Shift mode!) */}
+              {(() => {
+                const s = anomalyKind === 'scale-portal' ? 1 / scaleLam : 1;
+                const w = 46 * s;
+                const h = 58 * s;
+                return (
+                  <g>
+                    <rect x={164 - w / 2} y={74 - h} width={w} height={h} fill="rgba(68,146,218,0.16)" stroke="#4492da" strokeWidth="2.2" rx="2" />
+                    <text x="164" y={74 - h / 2 + 3} textAnchor="middle" className="ls-svg-mouth">B</text>
+                  </g>
+                );
+              })()}
+              <line x1="88" y1="45" x2="132" y2="45" stroke="currentColor" strokeOpacity="0.55" strokeWidth="1.4" strokeDasharray="3 2" />
+              <text x="110" y="38" textAnchor="middle" className="ls-svg-dim">
+                {anomalyKind === 'scale-portal' ? `÷${scaleLam.toFixed(1)} / ×${scaleLam.toFixed(1)}` : (flatMirrorConfig.gluing === 'non-orientable' ? 'x → −x' : 'x → +x')}
+              </text>
+              <text x="110" y="87" textAnchor="middle" className="ls-svg-dim">
+                {anomalyKind === 'scale-portal'
+                  ? `Walker height: ${(1.56 * snapshot.walkerScale).toFixed(2)} m (${snapshot.walkerScale.toFixed(2)}×)`
+                  : 'Flat Euclidean window · zero optical lensing'}
+              </text>
             </svg>
           </>
         )}
       </div>
 
-      {/* 3. Quantitative metric & holonomy readouts */}
+      {/* 3. Quantitative readouts */}
       <div className="ls-diag-stats">
         {anomalyKind === 'bag' ? (
           <>
             <div className="ls-stat">
               <span className="ls-stat-k">Chart</span>
-              <span className="ls-stat-v">
-                {snapshot.chartKind === 'throat' ? `Inside (ℓ = ${snapshot.ell!.toFixed(2)} m)` : 'Exterior ℝ³ (K = 0)'}
-              </span>
+              <span className="ls-stat-v">{snapshot.chartKind === 'throat' ? `Inside (ℓ = ${snapshot.ell!.toFixed(2)} m)` : 'Exterior ℝ³ (K = 0)'}</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Volume inside / out</span>
@@ -591,27 +703,106 @@ export default function DiagnosticView({
               <span className="ls-stat-v">{snapshot.crossings} · {snapshot.markerCount}</span>
             </div>
           </>
-        ) : anomalyKind === 'pillar' ? (
+        ) : anomalyKind === 'screw' ? (
           <>
             <div className="ls-stat">
               <span className="ls-stat-k">Local curvature</span>
               <span className="ls-stat-v">K = 0 (strictly flat)</span>
             </div>
             <div className="ls-stat">
-              <span className="ls-stat-k">{isBranch ? 'Active sheet' : 'Cone angle'}</span>
+              <span className="ls-stat-k">Current floor</span>
+              <span className="ls-stat-v">Story {snapshot.story > 0 ? `+${snapshot.story}` : snapshot.story}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Elevation y</span>
+              <span className="ls-stat-v">{snapshot.pos[1].toFixed(2)} m (H = {screwConfig.burgersH.toFixed(1)} m)</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Cut crossings</span>
+              <span className="ls-stat-v">{snapshot.crossings}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Gallery radius</span>
+              <span className="ls-stat-v">{Math.hypot(snapshot.pos[0], snapshot.pos[2]).toFixed(1)} m</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Dropped markers</span>
+              <span className="ls-stat-v">{snapshot.markerCount}</span>
+            </div>
+          </>
+        ) : anomalyKind === 'scale-portal' ? (
+          <>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Local curvature</span>
+              <span className="ls-stat-v">K = 0 (Sim(3) flat)</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Walker scale</span>
+              <span className="ls-stat-v">{snapshot.walkerScale.toFixed(3)}×</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Eye height</span>
+              <span className="ls-stat-v">{(1.56 * snapshot.walkerScale).toFixed(2)} m</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Portal ratio λ</span>
+              <span className="ls-stat-v">{scaleLam.toFixed(2)}× (A → B shrinks)</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Crossings</span>
+              <span className="ls-stat-v">{snapshot.crossings}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Scaled markers</span>
+              <span className="ls-stat-v">{snapshot.markerCount}</span>
+            </div>
+          </>
+        ) : anomalyKind === 'flat-mirror' ? (
+          <>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Local curvature</span>
+              <span className="ls-stat-v">K = 0 (zero lensing)</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Handedness det</span>
+              <span className="ls-stat-v">{snapshot.handedness > 0 ? '+1 (original)' : '−1 (mirrored)'}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Doorway aperture</span>
+              <span className="ls-stat-v">{(2 * flatMirrorConfig.halfW).toFixed(1)} × {flatMirrorConfig.height.toFixed(1)} m</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Gluing map</span>
+              <span className="ls-stat-v">{flatMirrorConfig.gluing === 'non-orientable' ? 'x → −x (mirror)' : 'x → +x (orient.)'}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Crossings</span>
+              <span className="ls-stat-v">{snapshot.crossings}</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Markers</span>
+              <span className="ls-stat-v">{snapshot.markerCount}</span>
+            </div>
+          </>
+        ) : anomalyKind === 'pillar' || anomalyKind === 'ring' ? (
+          <>
+            <div className="ls-stat">
+              <span className="ls-stat-k">Local curvature</span>
+              <span className="ls-stat-v">K = 0 (strictly flat)</span>
+            </div>
+            <div className="ls-stat">
+              <span className="ls-stat-k">{hasSheets ? 'Active sheet' : 'Cone angle'}</span>
               <span className="ls-stat-v">
-                {isBranch ? `Sheet ${snapshot.sheet + 1} of 2` : `${360 - pillarConfig.deficitDeg}° (Δθ = ${pillarConfig.deficitDeg}°)`}
+                {hasSheets ? `Sheet ${snapshot.sheet + 1} of 2` : `${360 - pillarConfig.deficitDeg}° (Δθ = ${pillarConfig.deficitDeg}°)`}
               </span>
             </div>
             <div className="ls-stat">
-              <span className="ls-stat-k">{isBranch ? 'Cut crossings' : 'Rotational holonomy'}</span>
-              <span className="ls-stat-v">
-                {isBranch ? `${snapshot.crossings}` : `${Math.round(snapshot.holonomyDeg)}°`}
-              </span>
+              <span className="ls-stat-k">{hasSheets ? 'Crossings' : 'Rotational holonomy'}</span>
+              <span className="ls-stat-v">{hasSheets ? `${snapshot.crossings}` : `${Math.round(snapshot.holonomyDeg)}°`}</span>
             </div>
             <div className="ls-stat">
-              <span className="ls-stat-k">Column radius</span>
-              <span className="ls-stat-v">{pillarConfig.coreRadius.toFixed(2)} m</span>
+              <span className="ls-stat-k">{anomalyKind === 'ring' ? 'Hoop radius' : 'Column radius'}</span>
+              <span className="ls-stat-v">{anomalyKind === 'ring' ? `${ringConfig.radius.toFixed(2)} m` : `${pillarConfig.coreRadius.toFixed(2)} m`}</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Position (x, z)</span>
@@ -619,34 +810,22 @@ export default function DiagnosticView({
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Markers (this sheet)</span>
-              <span className="ls-stat-v">
-                {markers.filter((m) => m.sheet === snapshot.sheet).length} / {snapshot.markerCount}
-              </span>
+              <span className="ls-stat-v">{markers.filter((m) => m.sheet === snapshot.sheet).length} / {snapshot.markerCount}</span>
             </div>
           </>
         ) : (
           <>
             <div className="ls-stat">
               <span className="ls-stat-k">Chart</span>
-              <span className="ls-stat-v">
-                {snapshot.chartKind === 'throat'
-                  ? `Throat (ℓ = ${snapshot.ell!.toFixed(2)} m)`
-                  : 'Exterior ℝ³ (K = 0)'}
-              </span>
+              <span className="ls-stat-v">{snapshot.chartKind === 'throat' ? `Throat (ℓ = ${snapshot.ell!.toFixed(2)} m)` : 'Exterior ℝ³ (K = 0)'}</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Local radius</span>
-              <span className="ls-stat-v">
-                {snapshot.localRadius !== null
-                  ? `${snapshot.localRadius.toFixed(2)} m`
-                  : `flat (mouth ${rOut.toFixed(2)} m)`}
-              </span>
+              <span className="ls-stat-v">{snapshot.localRadius !== null ? `${snapshot.localRadius.toFixed(2)} m` : `flat (mouth ${rOut.toFixed(2)} m)`}</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Waist / Mouth</span>
-              <span className="ls-stat-v">
-                {((rMin / rOut) * 100).toFixed(0)}% ({snapshot.minCircumference.toFixed(1)}m / {snapshot.mouthCircumference.toFixed(1)}m)
-              </span>
+              <span className="ls-stat-v">{((rMin / rOut) * 100).toFixed(0)}% ({snapshot.minCircumference.toFixed(1)}m / {snapshot.mouthCircumference.toFixed(1)}m)</span>
             </div>
             <div className="ls-stat">
               <span className="ls-stat-k">Proper length</span>
