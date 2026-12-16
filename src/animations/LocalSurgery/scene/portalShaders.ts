@@ -376,6 +376,7 @@ void main() {
 export const THROAT_SPHERE_FS = /* glsl */ `
 precision highp float;
 uniform sampler2D uLiveTex;
+uniform sampler2D uGeoLut;
 uniform samplerCube uInnerCube;
 uniform samplerCube uOuterCube;
 uniform vec2 uViewport;
@@ -395,7 +396,6 @@ void main() {
   vec3 N = normalize(vWorldNormal);
   vec3 V = normalize(uCamPos - vWorldPos);
   vec3 I = -V;
-  vec3 A = normalize(uCamPos - uSphereCenter);
 
   float camDist = length(uCamPos - uSphereCenter);
   float approach = smoothstep(uRadius + 0.02, uRadius + 2.3, camDist);
@@ -407,6 +407,14 @@ void main() {
   vec3 T = I - dot(I, N) * N;
   float tLen = length(T);
   vec3 tHat = tLen > 1e-4 ? (T / tLen) : vec3(1.0, 0.0, 0.0);
+
+  // Exact CPU-baked RK4 geodesic deflection lookup (0 loops, exact multi-order Einstein rings!)
+  vec4 lut = texture2D(uGeoLut, vec2(clamp(b, 0.002, 0.998), 0.5));
+  float sp = lut.r * 2.0 - 1.0;
+  float cp = lut.g * 2.0 - 1.0;
+  vec3 uOut = normalize(cp * N + sp * tHat);
+  vec3 tOut = normalize(-sp * N + cp * tHat);
+  vec3 dirOut = normalize(cosInc * uOut + b * tOut);
 
   vec3 col;
   if (b < crit) {
@@ -421,29 +429,22 @@ void main() {
       float rimSoft = smoothstep(0.78, 1.0, u) * approach;
       col = mix(col, col * 0.74 + uAccent * 0.22, rimSoft * 0.34);
     } else {
-      float bend = (1.0 - crit) * 1.15 * pow(u, 2.2);
-      vec3 dirIn = normalize(I * cos(bend) + tHat * sin(bend));
-      vec3 axis = normalize(mix(A, N, 0.12 + 0.50 * (1.0 - crit) * u));
-      vec3 refl = dirIn - 2.0 * dot(dirIn, axis) * axis;
-      col = textureCube(uInnerCube, normalize(uGluing * refl)).rgb;
+      col = textureCube(uInnerCube, normalize(uGluing * dirOut)).rgb;
       float rimDark = smoothstep(0.76, 1.0, u);
-      col = mix(col, col * 0.56 + uAccent * 0.24, rimDark * 0.50);
+      col = mix(col, col * 0.56 + uAccent * 0.24, rimDark * 0.45);
     }
   } else {
-    float w = clamp((b - crit) / max(0.04, 1.0 - crit), 0.0, 1.0);
-    float defl = 1.50 * pow(1.0 - w, 1.75) * (1.0 - crit * 0.45);
-    vec3 dirOut = normalize(I * cos(defl) - tHat * sin(defl));
     col = textureCube(uOuterCube, dirOut).rgb;
     float fres = pow(1.0 - cosInc, 3.2);
-    col = mix(col, uAccent * 1.15 + vec3(0.14), fres * 0.32);
+    col = mix(col, uAccent * 1.15 + vec3(0.14), fres * 0.28);
   }
 
   float fade = uUseLive > 0.5 ? approach : 1.0;
-  float ringDist = abs(b - crit);
-  float subtleHalo = exp(-ringDist * ringDist * 1400.0) * 0.20 * fade;
-  float critRing = uShowCritRing > 0.5 ? exp(-ringDist * ringDist * 2600.0) * 0.95 * fade : 0.0;
+  float ringGlow = lut.a * fade;
+  float subtleHalo = ringGlow * 0.22;
+  float critRing = uShowCritRing > 0.5 ? ringGlow * 0.95 : 0.0;
   col += mix(uAccent, vec3(1.0, 0.86, 0.42), 0.6) * (subtleHalo + critRing);
-  col += uAccent * pow(1.0 - cosInc, 4.5) * 0.20 * fade;
+  col += uAccent * pow(1.0 - cosInc, 4.5) * 0.18 * fade;
 
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

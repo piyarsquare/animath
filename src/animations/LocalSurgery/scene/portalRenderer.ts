@@ -26,7 +26,13 @@ import { EYE_HEIGHT, type AnomalyKind, type LocalSurgeryWorld } from '../math/wo
 import type { PlacedMarker, Vec3 } from '../math/types';
 import { SURGERY_LOOKS, SHEET_SKY_THEMES, type SurgeryLookId } from './looks';
 import { createSurgeryMaterials, type SurgeryMaterials } from './materials';
-import { GeodesicPhotonPass } from './geodesicPhotonRenderer';
+import {
+  buildGeodesicLUTTexture,
+  buildSmoothTwistWorld,
+  createTwistWarpUniforms,
+  type TwistWarpUniforms,
+} from './smoothTwistWarp';
+import { traceThirdPersonTwistCamera } from '../math/smoothTwistAnomaly';
 import {
   BAG_EXIT_SKY_FS,
   BAG_EXIT_SKY_VS,
@@ -359,7 +365,9 @@ export class LocalSurgeryRenderer {
   private blitCam: THREE.OrthographicCamera;
   private blitMat: THREE.ShaderMaterial;
   private blitQuad: THREE.Mesh;
-  private geodesicPass: GeodesicPhotonPass;
+  private twistUniforms: TwistWarpUniforms;
+  private geoLutCache = new Map<string, THREE.DataTexture>();
+  private defaultGeoLut: THREE.DataTexture;
 
   // Interior 3D scenes for Bag of Gold & cached RP^3 / Wormhole "Space Between" galleries
   private bagScene: THREE.Scene | null = null;
@@ -524,7 +532,9 @@ export class LocalSurgeryRenderer {
     this.blitScene = new THREE.Scene();
     this.blitScene.add(this.blitQuad);
     this.blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-    this.geodesicPass = new GeodesicPhotonPass(this.mats.helloSign.map!);
+    this.twistUniforms = createTwistWarpUniforms();
+    this.defaultGeoLut = new THREE.DataTexture(new Uint8Array([128, 255, 255, 0]), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.defaultGeoLut.needsUpdate = true;
 
     // Pre-allocate 8 standing chiral F-marker meshes
     const flagGeo = new THREE.PlaneGeometry(0.68, 0.84);
@@ -705,6 +715,7 @@ export class LocalSurgeryRenderer {
           fragmentShader: THROAT_SPHERE_FS,
           uniforms: {
             uLiveTex: { value: this.sphereThroatRTs[0].texture },
+            uGeoLut: { value: this.defaultGeoLut },
             uInnerCube: { value: innerRTs[0].texture },
             uOuterCube: { value: outerRTs[0].texture },
             uViewport: { value: new THREE.Vector2(this.lastViewportW, this.lastViewportH) },
@@ -1044,6 +1055,13 @@ export class LocalSurgeryRenderer {
         critRatio: world.arbWormhole.coeffs.rMin / world.arbWormhole.coeffs.rOut,
         sheetCount: 3,
       });
+      return;
+    }
+
+    if (kind === 'smooth-twist') {
+      const built = buildSmoothTwistWorld(this.mats, this.twistUniforms);
+      this.worldContainer.add(built.root);
+      this.screwExtraMaterials = built.extraMaterials;
       return;
     }
 
@@ -1684,17 +1702,6 @@ export class LocalSurgeryRenderer {
     const aspect = this.lastViewportW / Math.max(1, this.lastViewportH);
     const fov = lensMmToFovDeg(lensMm, aspect);
 
-    // True photon-following geodesic optics for Smooth Twist, RP^3 Antipodal Sphere, and Naked Mirror Wormhole:
-    // photons integrate exact curved geodesics from ANY camera position with zero threshold switches!
-    const useGeodesicPhotons =
-      kind === 'smooth-twist' ||
-      kind === 'rp3' ||
-      (kind === 'wormhole' && !world.wormhole.config.pavilionWalls);
-    if (useGeodesicPhotons) {
-      this.geodesicPass.render(this.renderer, world, lookId, fov, aspect, showCritRing, thirdPerson, camDist);
-      return;
-    }
-
     this.mainCam.fov = fov;
     this.mainCam.aspect = aspect;
     this.mainCam.near = 0.06;
@@ -1705,6 +1712,109 @@ export class LocalSurgeryRenderer {
     this.ensureSceneBuilt(world);
     this.syncMarkers(state.markers);
     this.ensureCubeMaps(world, lookId, state.markers.length);
+
+    // Smooth Twist Lens: native Three.js 3D Cloister Hall + zero-loop analytical optical-twist vertex warp!
+    if (kind === 'smooth-twist') {
+      const cfg = world.smoothTwist;
+      const avPos: Vec3 = state.chart.kind === 'exterior' ? state.chart.pos : basis.pos;
+      const avFrame = state.chart.kind === 'exterior'
+        ? state.chart.frame
+        : {
+            right: basis.extRight,
+            up: basis.extUp,
+            back: [-basis.extFwd[0], -basis.extFwd[1], -basis.extFwd[2]] as Vec3,
+          };
+      const pitchedFrame = {
+        right: basis.extRight,
+        up: basis.extUp,
+        back: [-basis.extFwd[0], -basis.extFwd[1], -basis.extFwd[2]] as Vec3,
+      };
+      const cam = thirdPerson
+        ? traceThirdPersonTwistCamera(cfg, avPos, pitchedFrame, Math.min(camDist, 4.0))
+        : { pos: avPos, frame: pitchedFrame };
+
+      this.twistUniforms.uTwCamPos.value.set(cam.pos[0], cam.pos[1], cam.pos[2]);
+      this.twistUniforms.uTwAngle.value = cfg.twistRad;
+      this.twistUniforms.uTwHalfLen.value = cfg.halfLength;
+      this.twistUniforms.uTwRIn.value = cfg.rIn;
+      this.twistUniforms.uTwROut.value = cfg.rOut;
+      this.twistUniforms.uTwCenterY.value = cfg.centerY;
+      this.twistUniforms.uTwShowHalo.value = showCritRing ? 1.0 : 0.0;
+
+      // Apply matching optical twist angle to avatar pose so it stays locked onto the warped floor
+      const twInt = (z: number): number => {
+        const u = Math.max(-1, Math.min(1, z / Math.max(0.01, cfg.halfLength)));
+        const u2 = u * u;
+        return 0.5 + 0.9375 * u * (1 - (2 / 3) * u2 + 0.2 * u2 * u2);
+      };
+      const dTh = twInt(cam.pos[2]) - twInt(avPos[2]);
+      const dz = avPos[2] - cam.pos[2];
+      let t0 = 0;
+      let t1 = 1;
+      if (Math.abs(dz) > 1e-4) {
+        const ta = (-cfg.halfLength - cam.pos[2]) / dz;
+        const tb = (cfg.halfLength - cam.pos[2]) / dz;
+        t0 = Math.max(0, Math.min(1, Math.min(ta, tb)));
+        t1 = Math.max(0, Math.min(1, Math.max(ta, tb)));
+      }
+      const tMid = 0.5 * (t0 + t1);
+      const midX = cam.pos[0] + (avPos[0] - cam.pos[0]) * tMid;
+      const midY = (cam.pos[1] - cfg.centerY) + (avPos[1] - cam.pos[1]) * tMid;
+      const rho = Math.hypot(midX, midY);
+      const tR = Math.max(0, Math.min(1, (rho - cfg.rIn) / Math.max(0.01, cfg.rOut - cfg.rIn)));
+      const chi = 1 - tR * tR * tR * (tR * (tR * 6 - 15) + 10);
+      const avAlpha = cfg.twistRad * dTh * chi;
+
+      const rotZ = (v: THREE.Vector3, a: number) => {
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const vx = v.x;
+        const vy = v.y;
+        v.x = vx * ca - vy * sa;
+        v.y = vx * sa + vy * ca;
+      };
+      const avPosV = new THREE.Vector3(avPos[0], avPos[1] - cfg.centerY, avPos[2]);
+      rotZ(avPosV, avAlpha);
+      avPosV.y += cfg.centerY;
+      const avR = new THREE.Vector3(avFrame.right[0], avFrame.right[1], avFrame.right[2]);
+      const avU = new THREE.Vector3(avFrame.up[0], avFrame.up[1], avFrame.up[2]);
+      const avB = new THREE.Vector3(avFrame.back[0], avFrame.back[1], avFrame.back[2]);
+      rotZ(avR, avAlpha);
+      rotZ(avU, avAlpha);
+      rotZ(avB, avAlpha);
+
+      this.placeAvatar(this.extAvatar, avPosV, avR, avU, avB, 1.0);
+      this.extAvatar.group.visible = thirdPerson;
+      this.portalGroup.visible = false;
+      this.applyLookAndSheet(lookId, 0);
+      this.skyMesh.position.set(cam.pos[0], cam.pos[1], cam.pos[2]);
+
+      const cPos = new THREE.Vector3(cam.pos[0], cam.pos[1], cam.pos[2]);
+      const cR = new THREE.Vector3(cam.frame.right[0], cam.frame.right[1], cam.frame.right[2]);
+      const cU = new THREE.Vector3(cam.frame.up[0], cam.frame.up[1], cam.frame.up[2]);
+      const cB = new THREE.Vector3(cam.frame.back[0], cam.frame.back[1], cam.frame.back[2]);
+      const isMir = setCameraFromBasis(this.mainCam, cPos, cR, cU, cB);
+      this.renderSceneWithOptionalMirrorFlip(this.extScene, this.mainCam, isMir);
+      this.portalGroup.visible = true;
+      return;
+    }
+
+    const getGeoLut = (co: ThroatProfileCoeffs): THREE.DataTexture => {
+      const k = `${co.rOut.toFixed(3)}:${co.rMin.toFixed(3)}:${co.halfLength.toFixed(3)}`;
+      let tex = this.geoLutCache.get(k);
+      if (!tex) {
+        if (this.geoLutCache.size > 24) {
+          const oldestKey = this.geoLutCache.keys().next().value;
+          if (oldestKey) {
+            this.geoLutCache.get(oldestKey)?.dispose();
+            this.geoLutCache.delete(oldestKey);
+          }
+        }
+        tex = buildGeodesicLUTTexture(co);
+        this.geoLutCache.set(k, tex);
+      }
+      return tex;
+    };
 
     // Helper: update flat portal sheet routing for a given camera sheet
     const updateFlatPortalRouting = (viewSheet: Sheet3) => {
@@ -1737,6 +1847,12 @@ export class LocalSurgeryRenderer {
           const g = world.wormhole.gluingSign;
           sp.gluing = [...g];
           sp.mat.uniforms.uGluing.value.set(g[0], g[1], g[2]);
+          if (sp.mat.uniforms.uGeoLut) sp.mat.uniforms.uGeoLut.value = getGeoLut(world.wormhole.coeffs);
+        } else if (kind === 'rp3') {
+          sp.mat.uniforms.uCritRatio.value = world.rp3.coeffs.rMin / world.rp3.coeffs.rOut;
+          if (sp.mat.uniforms.uGeoLut) sp.mat.uniforms.uGeoLut.value = getGeoLut(world.rp3.coeffs);
+        } else if (kind === 'arboretum' && sp.mode !== 2 && sp.mat.uniforms.uGeoLut) {
+          sp.mat.uniforms.uGeoLut.value = getGeoLut(sp.mode === 1 ? world.arbRp3.coeffs : world.arbWormhole.coeffs);
         } else if (kind === 'bag') {
           sp.mat.uniforms.uCritRatio.value = world.bag.coeffs.rNeck / world.bag.coeffs.rOut;
         }
@@ -2666,12 +2782,12 @@ export class LocalSurgeryRenderer {
       this.smoothCamDist += (targetDist - this.smoothCamDist) * 0.22;
 
       const effDist = this.smoothCamDist * baseWalkerScale;
-      const upLift = 0.52 * baseWalkerScale * (0.4 + 0.6 * sphereBlend);
+      const upLift = (kind === 'rp3' ? 0.34 : 0.52) * baseWalkerScale * (0.4 + 0.6 * sphereBlend);
       const desired = avatarPos.clone()
         .addScaledVector(camFwd, -effDist)
         .addScaledVector(avU, upLift);
       camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
-      const tiltRad = 0.165 * (0.45 + 0.55 * sphereBlend);
+      const tiltRad = (kind === 'rp3' ? 0.135 : 0.165) * (0.45 + 0.55 * sphereBlend);
       if (tiltRad > 1e-4) {
         const ct = Math.cos(tiltRad);
         const st = Math.sin(tiltRad);
@@ -2842,7 +2958,9 @@ export class LocalSurgeryRenderer {
     this.skyMat.dispose();
     this.blitQuad.geometry.dispose();
     this.blitMat.dispose();
-    this.geodesicPass.dispose();
+    for (const tex of this.geoLutCache.values()) tex.dispose();
+    this.geoLutCache.clear();
+    this.defaultGeoLut.dispose();
     for (const rt of this.portalRTs) rt.dispose();
     this.bagPortalRT.dispose();
     this.throatFarRT.dispose();

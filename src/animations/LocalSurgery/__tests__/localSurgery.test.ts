@@ -39,9 +39,9 @@ import {
   traceThirdPersonTwistCamera,
 } from '../math/smoothTwistAnomaly';
 import {
-  SPHERE_GEODESIC_FS,
-  TWIST_GEODESIC_FS,
-} from '../scene/geodesicPhotonShaders';
+  buildGeodesicLUTTexture,
+  TWIST_WARP_GLSL,
+} from '../scene/smoothTwistWarp';
 import {
   BAG_EXIT_SKY_FS,
   BAG_SPHERE_FS,
@@ -1105,18 +1105,24 @@ describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
     expect(w.diagnostic().pos[2]).toBeLessThan(-4.0);
   });
 
-  it('keeps dedicated geodesic photon shaders compact and Windows-FXC-safe (single flat loop, no structs/inout)', () => {
-    const geoShaders: Array<[string, string]> = [
-      ['TWIST_GEODESIC_FS', TWIST_GEODESIC_FS],
-      ['SPHERE_GEODESIC_FS', SPHERE_GEODESIC_FS],
-    ];
-    for (const [name, src] of geoShaders) {
-      const lines = src.trim().split('\n').length;
-      expect(lines, `${name} line count`).toBeLessThan(560);
-      const loops = src.match(/\b(for|while)\s*\(/g) ?? [];
-      expect(loops.length, `${name} loop count`).toBeLessThanOrEqual(1);
-      expect(src, `${name} must contain zero inout params`).not.toMatch(/\binout\b/);
-      expect(src, `${name} must contain zero struct defs`).not.toMatch(/\bstruct\s+\w+/);
-    }
+  it('keeps Smooth Twist vertex warp strictly zero-loop FXC-safe and validates CPU-baked RK4 geodesic LUT', () => {
+    const lines = TWIST_WARP_GLSL.trim().split('\n').length;
+    expect(lines, 'TWIST_WARP_GLSL line count').toBeLessThan(55);
+    expect(TWIST_WARP_GLSL, 'TWIST_WARP_GLSL must contain zero loops').not.toMatch(/\b(for|while)\s*\(/);
+    expect(TWIST_WARP_GLSL, 'TWIST_WARP_GLSL must contain zero inout params').not.toMatch(/\binout\b/);
+    expect(TWIST_WARP_GLSL, 'TWIST_WARP_GLSL must contain zero struct defs').not.toMatch(/\bstruct\s+\w+/);
+
+    // CPU-baked 256x1 RK4 geodesic LUT separates transmitted (b < rMin) from deflected (b > rMin)
+    const co = buildThroatCoeffs({ rOut: 1.5, rMin: 0.9, lengthFactor: 2.0 });
+    const tex = buildGeodesicLUTTexture(co);
+    const data = tex.image.data as Uint8Array;
+    expect(data.length).toBe(256 * 4);
+    // Low impact parameter (u = 0.2 < 0.6) -> transmitted (B = 255)
+    const idxIn = Math.floor(0.2 * 256);
+    expect(data[idxIn * 4 + 2]).toBe(255);
+    // High impact parameter (u = 0.85 > 0.6) -> deflected back out (B = 0)
+    const idxOut = Math.floor(0.85 * 256);
+    expect(data[idxOut * 4 + 2]).toBe(0);
+    tex.dispose();
   });
 });

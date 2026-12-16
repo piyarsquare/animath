@@ -48,9 +48,9 @@ const DPR_CAPS: Record<0 | 1 | 2 | 3, number> = {
 
 const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
   { value: 'arboretum', label: 'Grand Portal Arboretum (7 Specimens)' },
-  { value: 'smooth-twist', label: 'Smooth Twist Lens (Geodesic Photons)' },
-  { value: 'rp3', label: 'ℝP³ Antipodal Sphere (Geodesic Photons)' },
-  { value: 'wormhole', label: 'Mirror Wormhole (Geodesic Photons)' },
+  { value: 'smooth-twist', label: 'Smooth Twist Lens (180° / 90°)' },
+  { value: 'rp3', label: 'ℝP³ Antipodal Sphere' },
+  { value: 'wormhole', label: 'Mirror Wormhole (S² ×̃ S¹)' },
   { value: 'twin-hoops', label: 'Non-Abelian Twin Hoops (S₃)' },
   { value: 'saddle-pillar', label: 'Hyperbolic Saddle Pillar (450°)' },
   { value: 'quarter-turn', label: 'Quarter-Turn Wall-Walk (90° Roll)' },
