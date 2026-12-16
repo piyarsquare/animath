@@ -464,6 +464,33 @@ export default function DiagnosticView({
             </>
           )}
 
+          {anomalyKind === 'smooth-twist' && (
+            <g>
+              <rect
+                x={mapX(-3.55)}
+                y={mapZ(-3.4)}
+                width={mapX(3.55) - mapX(-3.55)}
+                height={mapZ(3.4) - mapZ(-3.4)}
+                rx="6"
+                fill="rgba(216, 152, 62, 0.14)"
+                stroke="#d8983e"
+                strokeWidth="1.4"
+                strokeDasharray="3 2"
+              />
+              <rect
+                x={mapX(-1.68)}
+                y={mapZ(-3.4)}
+                width={mapX(1.68) - mapX(-1.68)}
+                height={mapZ(3.4) - mapZ(-3.4)}
+                rx="4"
+                fill="rgba(181, 106, 232, 0.16)"
+                stroke="#b56ae8"
+                strokeWidth="1.3"
+              />
+              <text x={mapX(0)} y={mapZ(0) + 3.5} textAnchor="middle" className="ls-svg-mouth">ω</text>
+            </g>
+          )}
+
           {anomalyKind === 'rp3' && (
             <>
               <circle cx={mapX(0)} cy={mapZ(0)} r={mapR(rp3Coeffs.rOut)} fill="rgba(181, 106, 232, 0.16)" stroke="#b56ae8" strokeWidth="1.6" />

@@ -31,6 +31,18 @@ import {
 } from '../math/rayFan';
 import { LocalSurgeryWorld } from '../math/worldEngine';
 import {
+  DEFAULT_SMOOTH_TWIST_CONFIG,
+  evalTwistMetricMatrix,
+  evalTwistOmega,
+  stepSmoothTwistGeodesic,
+  traceSmoothTwistPhoton,
+  traceThirdPersonTwistCamera,
+} from '../math/smoothTwistAnomaly';
+import {
+  SPHERE_GEODESIC_FS,
+  TWIST_GEODESIC_FS,
+} from '../scene/geodesicPhotonShaders';
+import {
   BAG_EXIT_SKY_FS,
   BAG_SPHERE_FS,
   LIVE_THROAT_CAP_FS,
@@ -1020,6 +1032,91 @@ describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
       expect(lines, `${name} line count`).toBeLessThan(95);
       expect(src, `${name} must contain zero loops`).not.toMatch(/\b(for|while)\s*\(/);
       expect(src, `${name} must contain zero inout params`).not.toMatch(/\binout\b/);
+    }
+  });
+
+  it('SmoothTwistAnomaly has det(g) === 1, compact support, exact 180°/90° holonomy, and photon bending', () => {
+    const cfg = DEFAULT_SMOOTH_TWIST_CONFIG;
+
+    // 1. det(g_ij) === 1 everywhere and strictly flat outside bounding cylinder
+    for (const pt of [
+      [0, 1.6, 0] as [number, number, number],
+      [1.2, 2.1, -1.0] as [number, number, number],
+      [2.5, 1.8, 0.8] as [number, number, number],
+      [4.5, 1.6, 0] as [number, number, number],
+      [0, 1.6, 4.0] as [number, number, number],
+    ]) {
+      const m = evalTwistMetricMatrix(cfg, pt);
+      const det =
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) -
+        m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) +
+        m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+      expect(det).toBeCloseTo(1, 10);
+    }
+    expect(evalTwistOmega(cfg, 4.0, 0, 0).w).toBe(0);
+    expect(evalTwistOmega(cfg, 0, 0, 3.8).w).toBe(0);
+
+    // 2. Exact 180° parallel-transport holonomy along the core axis z: +5 -> -5
+    let st = { pos: [0, 1.6, 5.0] as [number, number, number], frame: identityFrame() };
+    for (let i = 0; i < 100; i++) {
+      st = stepSmoothTwistGeodesic(cfg, st.pos, st.frame, [0, 0, -1], 0.1, 4);
+    }
+    expect(st.pos[2]).toBeCloseTo(-5.0, 4);
+    expect(st.frame.up[1]).toBeCloseTo(-1.0, 3);
+    expect(st.frame.right[0]).toBeCloseTo(-1.0, 3);
+    expect(st.frame.back[2]).toBeCloseTo(1.0, 3);
+
+    // 3. Exact 90° holonomy when twistRad = pi/2
+    const cfg90 = { ...cfg, twistRad: Math.PI * 0.5 };
+    let st90 = { pos: [0, 1.6, 5.0] as [number, number, number], frame: identityFrame() };
+    for (let i = 0; i < 100; i++) {
+      st90 = stepSmoothTwistGeodesic(cfg90, st90.pos, st90.frame, [0, 0, -1], 0.1, 4);
+    }
+    expect(Math.abs(st90.frame.up[0])).toBeCloseTo(1.0, 3);
+    expect(Math.abs(st90.frame.up[1])).toBeLessThan(0.02);
+
+    // 4. Walking outside the collar (x = 4.5 > rOut) preserves exact flat orientation (0° turn)
+    let stOut = { pos: [4.5, 1.6, 5.0] as [number, number, number], frame: identityFrame() };
+    for (let i = 0; i < 100; i++) {
+      stOut = stepSmoothTwistGeodesic(cfg, stOut.pos, stOut.frame, [0, 0, -1], 0.1, 4);
+    }
+    expect(stOut.frame.up[1]).toBeCloseTo(1.0, 6);
+
+    // 5. Photon geodesic conserves H = 0.5 and rotates transverse coordinates by 180° inside core
+    const ph = traceSmoothTwistPhoton(cfg, [0.4, 1.2, 6.0], [0, 0, -1], 16, 0.08);
+    expect(ph.maxHError).toBeLessThan(2e-3);
+    const last = ph.points[ph.points.length - 1];
+    expect(last[0]).toBeCloseTo(-0.4, 1);
+    expect(last[1] - cfg.centerY).toBeCloseTo(0.4, 1);
+
+    // 6. Third-person backward geodesic camera stays smooth and inside hall bounds
+    const tpCam = traceThirdPersonTwistCamera(cfg, [0, 1.6, 0.5], identityFrame(), 3.6);
+    expect(tpCam.pos[2]).toBeGreaterThan(2.5);
+
+    // 7. World engine walks smoothly through smooth-twist onto inverted deck
+    const w = new LocalSurgeryWorld();
+    w.setAnomalyKind('smooth-twist');
+    expect(w.diagnostic().inverted).toBe(false);
+    for (let i = 0; i < 160; i++) {
+      w.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.0, grounded: true });
+      if (w.diagnostic().pos[2] < -4.5) break;
+    }
+    expect(w.diagnostic().inverted).toBe(true);
+    expect(w.diagnostic().pos[2]).toBeLessThan(-4.0);
+  });
+
+  it('keeps dedicated geodesic photon shaders compact and Windows-FXC-safe (single flat loop, no structs/inout)', () => {
+    const geoShaders: Array<[string, string]> = [
+      ['TWIST_GEODESIC_FS', TWIST_GEODESIC_FS],
+      ['SPHERE_GEODESIC_FS', SPHERE_GEODESIC_FS],
+    ];
+    for (const [name, src] of geoShaders) {
+      const lines = src.trim().split('\n').length;
+      expect(lines, `${name} line count`).toBeLessThan(560);
+      const loops = src.match(/\b(for|while)\s*\(/g) ?? [];
+      expect(loops.length, `${name} loop count`).toBeLessThanOrEqual(1);
+      expect(src, `${name} must contain zero inout params`).not.toMatch(/\binout\b/);
+      expect(src, `${name} must contain zero struct defs`).not.toMatch(/\bstruct\s+\w+/);
     }
   });
 });

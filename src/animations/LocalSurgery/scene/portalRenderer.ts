@@ -24,8 +24,9 @@ import { rollZ90 } from '../math/quarterTurnAnomaly';
 import { screwStoryIndex } from '../math/screwAnomaly';
 import { EYE_HEIGHT, type AnomalyKind, type LocalSurgeryWorld } from '../math/worldEngine';
 import type { PlacedMarker, Vec3 } from '../math/types';
-import { SHEET_SKY_THEMES, SURGERY_LOOKS, type SurgeryLookId } from './looks';
+import { SURGERY_LOOKS, SHEET_SKY_THEMES, type SurgeryLookId } from './looks';
 import { createSurgeryMaterials, type SurgeryMaterials } from './materials';
+import { GeodesicPhotonPass } from './geodesicPhotonRenderer';
 import {
   BAG_EXIT_SKY_FS,
   BAG_EXIT_SKY_VS,
@@ -358,6 +359,7 @@ export class LocalSurgeryRenderer {
   private blitCam: THREE.OrthographicCamera;
   private blitMat: THREE.ShaderMaterial;
   private blitQuad: THREE.Mesh;
+  private geodesicPass: GeodesicPhotonPass;
 
   // Interior 3D scenes for Bag of Gold & cached RP^3 / Wormhole "Space Between" galleries
   private bagScene: THREE.Scene | null = null;
@@ -522,6 +524,7 @@ export class LocalSurgeryRenderer {
     this.blitScene = new THREE.Scene();
     this.blitScene.add(this.blitQuad);
     this.blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    this.geodesicPass = new GeodesicPhotonPass(this.mats.helloSign.map!);
 
     // Pre-allocate 8 standing chiral F-marker meshes
     const flagGeo = new THREE.PlaneGeometry(0.68, 0.84);
@@ -1681,6 +1684,17 @@ export class LocalSurgeryRenderer {
     const aspect = this.lastViewportW / Math.max(1, this.lastViewportH);
     const fov = lensMmToFovDeg(lensMm, aspect);
 
+    // True photon-following geodesic optics for Smooth Twist, RP^3 Antipodal Sphere, and Naked Mirror Wormhole:
+    // photons integrate exact curved geodesics from ANY camera position with zero threshold switches!
+    const useGeodesicPhotons =
+      kind === 'smooth-twist' ||
+      kind === 'rp3' ||
+      (kind === 'wormhole' && !world.wormhole.config.pavilionWalls);
+    if (useGeodesicPhotons) {
+      this.geodesicPass.render(this.renderer, world, lookId, fov, aspect, showCritRing, thirdPerson, camDist);
+      return;
+    }
+
     this.mainCam.fov = fov;
     this.mainCam.aspect = aspect;
     this.mainCam.near = 0.06;
@@ -1723,8 +1737,6 @@ export class LocalSurgeryRenderer {
           const g = world.wormhole.gluingSign;
           sp.gluing = [...g];
           sp.mat.uniforms.uGluing.value.set(g[0], g[1], g[2]);
-        } else if (kind === 'rp3') {
-          sp.mat.uniforms.uCritRatio.value = world.rp3.coeffs.rMin / world.rp3.coeffs.rOut;
         } else if (kind === 'bag') {
           sp.mat.uniforms.uCritRatio.value = world.bag.coeffs.rNeck / world.bag.coeffs.rOut;
         }
@@ -2654,12 +2666,12 @@ export class LocalSurgeryRenderer {
       this.smoothCamDist += (targetDist - this.smoothCamDist) * 0.22;
 
       const effDist = this.smoothCamDist * baseWalkerScale;
-      const upLift = (kind === 'rp3' ? 0.34 : 0.52) * baseWalkerScale * (0.4 + 0.6 * sphereBlend);
+      const upLift = 0.52 * baseWalkerScale * (0.4 + 0.6 * sphereBlend);
       const desired = avatarPos.clone()
         .addScaledVector(camFwd, -effDist)
         .addScaledVector(avU, upLift);
       camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
-      const tiltRad = (kind === 'rp3' ? 0.135 : 0.165) * (0.45 + 0.55 * sphereBlend);
+      const tiltRad = 0.165 * (0.45 + 0.55 * sphereBlend);
       if (tiltRad > 1e-4) {
         const ct = Math.cos(tiltRad);
         const st = Math.sin(tiltRad);
@@ -2830,6 +2842,7 @@ export class LocalSurgeryRenderer {
     this.skyMat.dispose();
     this.blitQuad.geometry.dispose();
     this.blitMat.dispose();
+    this.geodesicPass.dispose();
     for (const rt of this.portalRTs) rt.dispose();
     this.bagPortalRT.dispose();
     this.throatFarRT.dispose();

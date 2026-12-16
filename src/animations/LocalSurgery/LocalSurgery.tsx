@@ -48,12 +48,13 @@ const DPR_CAPS: Record<0 | 1 | 2 | 3, number> = {
 
 const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
   { value: 'arboretum', label: 'Grand Portal Arboretum (7 Specimens)' },
+  { value: 'smooth-twist', label: 'Smooth Twist Lens (Geodesic Photons)' },
+  { value: 'rp3', label: 'ℝP³ Antipodal Sphere (Geodesic Photons)' },
+  { value: 'wormhole', label: 'Mirror Wormhole (Geodesic Photons)' },
   { value: 'twin-hoops', label: 'Non-Abelian Twin Hoops (S₃)' },
   { value: 'saddle-pillar', label: 'Hyperbolic Saddle Pillar (450°)' },
   { value: 'quarter-turn', label: 'Quarter-Turn Wall-Walk (90° Roll)' },
-  { value: 'wormhole', label: 'Mirror Wormhole (S² ×̃ S¹)' },
   { value: 'flat-mirror', label: 'Flat Mirror Doorway (Zero Lensing)' },
-  { value: 'rp3', label: 'ℝP³ Antipodal Sphere' },
   { value: 'bag', label: 'Bigger-Inside Bubble (Bag of Gold)' },
   { value: 'scale-portal', label: 'Scale-Shift Portal (Sim(3))' },
   { value: 'ring', label: 'Branched Ring ("Through the Hoop")' },
@@ -135,6 +136,14 @@ export default function LocalSurgery() {
     const sc = pNum(boot, 'scale', NaN);
     return Number.isFinite(sc) ? Math.max(1.5, Math.min(3.0, sc)) : 2.0;
   });
+  const [twistDeg, setTwistDeg] = useState<number>(() => {
+    const td = pNum(boot, 'twist', NaN);
+    return Number.isFinite(td) ? Math.max(0, Math.min(360, td)) : 180;
+  });
+  const [twistHalfLen, setTwistHalfLen] = useState<number>(() => {
+    const tl = pNum(boot, 'tlen', NaN);
+    return Number.isFinite(tl) ? Math.max(2.0, Math.min(5.2, tl)) : 3.4;
+  });
 
   const [showCritRing, setShowCritRing] = useState<boolean>(() => bootRing === '1');
   const [showRayFan, setShowRayFan] = useState<boolean>(true);
@@ -171,6 +180,7 @@ export default function LocalSurgery() {
     w.updateScrew({ burgersH });
     w.updateScalePortal({ scaleFactor });
     w.updateFlatMirror({ gluing });
+    w.updateSmoothTwist({ twistRad: (twistDeg * Math.PI) / 180, halfLength: twistHalfLen });
     w.setAnomalyKind(anomalyKind);
 
     const bootJump = pStr(boot, 'jump', '');
@@ -258,6 +268,13 @@ export default function LocalSurgery() {
     w.updateBag({ bulgeFactor: bagBulge, neckRatio: bagNeckRatio });
     refreshDiagnostics();
   }, [bagBulge, bagNeckRatio, refreshDiagnostics]);
+
+  useEffect(() => {
+    const w = worldRef.current;
+    if (!w) return;
+    w.updateSmoothTwist({ twistRad: (twistDeg * Math.PI) / 180, halfLength: twistHalfLen });
+    refreshDiagnostics();
+  }, [twistDeg, twistHalfLen, refreshDiagnostics]);
 
   useEffect(() => {
     const w = worldRef.current;
@@ -656,6 +673,54 @@ export default function LocalSurgery() {
         </>
       )}
 
+      {anomalyKind === 'smooth-twist' && (
+        <>
+          <Pills
+            label="Twist angle (Ω)"
+            options={[
+              { value: '0', label: '0°' },
+              { value: '90', label: '90°' },
+              { value: '180', label: '180°' },
+              { value: '360', label: '360°' },
+            ]}
+            value={
+              Math.abs(twistDeg) < 2 ? '0'
+              : Math.abs(twistDeg - 90) < 2 ? '90'
+              : Math.abs(twistDeg - 180) < 2 ? '180'
+              : Math.abs(twistDeg - 360) < 2 ? '360'
+              : ''
+            }
+            onChange={(v) => { if (v) setTwistDeg(Number(v)); }}
+          />
+          <Slider
+            label="Continuous turn"
+            value={twistDeg}
+            min={0}
+            max={360}
+            step={5}
+            onChange={setTwistDeg}
+            format={(v) => `${Math.round(v)}°`}
+          />
+          <Slider
+            label="Transition length (2L)"
+            value={twistHalfLen * 2}
+            min={4.0}
+            max={10.0}
+            step={0.4}
+            onChange={(v) => setTwistHalfLen(v * 0.5)}
+            format={(v) => `${v.toFixed(1)} m`}
+          />
+          <Checkbox
+            label="Highlight curvature collar (∂ρ ω)"
+            checked={showCritRing}
+            onChange={setShowCritRing}
+          />
+          <Note>
+            <strong>Photons follow the curved metric directly</strong> (det g ≡ 1 everywhere, zero threshold). Stand still outside to watch the floor and ceiling smoothly twist into each other, walk through to land on the emerald deck, or walk around the outside in flat ℝ³.
+          </Note>
+        </>
+      )}
+
       {anomalyKind === 'twin-hoops' && (
         <Note>
           <strong>Non-abelian S₃ cover (AB ≠ BA):</strong> Gold Hoop A swaps <strong>Sheet 1 ↔ 2</strong>; Silver Hoop B swaps <strong>Sheet 2 ↔ 3</strong>. Notice Silver Hoop B looks completely empty from Sheet 1 — step through Gold Hoop A onto Sheet 2 and watch Silver Hoop B wake up as a window into <strong>Sheet 3 (Crimson Observatory)</strong>!
@@ -1001,7 +1066,9 @@ export default function LocalSurgery() {
 
   const stageHint = anomalyKind === 'arboretum'
     ? 'Grand Portal Arboretum (56m) · 7 live surgeries & specimen plaques'
-    : anomalyKind === 'twin-hoops'
+    : anomalyKind === 'smooth-twist'
+      ? 'Photons follow ds² = (dx+ωỹdz)² + (dỹ−ωxdz)² + dz² · adjust turn angle or walk through / around'
+      : anomalyKind === 'twin-hoops'
       ? 'Step through Gold Hoop A (left) to wake up Silver Hoop B (right) into Sheet 3 · AB ≠ BA'
       : anomalyKind === 'saddle-pillar'
         ? 'Circle the marble column through 450° to enter the hidden extra wedge and its 5th Sanctuary Pavilion'

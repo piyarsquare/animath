@@ -8,6 +8,7 @@
  */
 
 import { evalThroatRadius, rk4StepRay, type RayThroatState } from './throatMetric';
+import { traceSmoothTwistPhoton } from './smoothTwistAnomaly';
 import { addScaled3, dot3, len3, norm3, scale3, sub3, type Vec3 } from './types';
 import { applyGluing, type SmoothWormholeAnomaly } from './wormholeAnomaly';
 import type { RP3AntipodalAnomaly } from './rp3Anomaly';
@@ -782,6 +783,20 @@ export function traceWorldRayFan(
     ];
 
     if (kind === 'wormhole') rays.push(traceSingleHorizontalRay(world.wormhole, eyePos, dir));
+    else if (kind === 'smooth-twist') {
+      const tr = traceSmoothTwistPhoton(world.smoothTwist, eyePos, dir, 28, 0.22);
+      const pts2d: Array<[number, number]> = tr.points.map((p) => [p[0], p[2]]);
+      const entered = tr.points.some(
+        (p) => Math.abs(p[2]) < world.smoothTwist.halfLength &&
+          Math.hypot(p[0], p[1] - world.smoothTwist.centerY) < world.smoothTwist.rOut,
+      );
+      rays.push({
+        outcome: entered ? 'transmitted' : 'miss',
+        impactB: Math.abs(eyePos[0]),
+        exteriorSegments: pts2d.length >= 2 ? [[pts2d[0], pts2d[pts2d.length - 1]]] : [],
+        interiorCurve: pts2d,
+      });
+    }
     else if (kind === 'rp3') rays.push(traceSingleRP3Ray(world.rp3, eyePos, dir));
     else if (kind === 'bag') rays.push(traceSingleBagRay(world.bag, eyePos, dir));
     else if (kind === 'ring') rays.push(traceSingleRingRay(world.ring, eyePos, dir));

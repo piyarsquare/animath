@@ -83,9 +83,18 @@ import {
   type ArboretumConfig,
   type ArboretumSpecimenId,
 } from './arboretumAnomaly';
+import {
+  DEFAULT_SMOOTH_TWIST_CONFIG,
+  stepSmoothTwistGeodesic,
+  TWIST_HALL_HALF_X,
+  TWIST_HALL_HALF_Z,
+  TWIST_HALL_HEIGHT,
+  type SmoothTwistConfig,
+} from './smoothTwistAnomaly';
 
 export type AnomalyKind =
   | 'arboretum'
+  | 'smooth-twist'
   | 'wormhole'
   | 'flat-mirror'
   | 'rp3'
@@ -187,6 +196,7 @@ export class LocalSurgeryWorld {
   private saddlePillarCfg: SaddlePillarConfig;
   private quarterTurnCfg: QuarterTurnConfig;
   private arboretumCfg: ArboretumConfig;
+  private smoothTwistCfg: SmoothTwistConfig;
 
   private chart: SpatialChart;
   private pitch = 0;
@@ -237,6 +247,7 @@ export class LocalSurgeryWorld {
     this.twinHoopsCfg = { ...DEFAULT_TWIN_HOOPS_CONFIG };
     this.saddlePillarCfg = { ...DEFAULT_SADDLE_PILLAR_CONFIG };
     this.quarterTurnCfg = { ...DEFAULT_QUARTER_TURN_CONFIG };
+    this.smoothTwistCfg = { ...DEFAULT_SMOOTH_TWIST_CONFIG };
     this.chart = {
       kind: 'exterior',
       pos: [0, EYE_HEIGHT, 12.2],
@@ -309,6 +320,10 @@ export class LocalSurgeryWorld {
     return this.arboretumCfg;
   }
 
+  get smoothTwist(): SmoothTwistConfig {
+    return this.smoothTwistCfg;
+  }
+
   private activeRadialAnomalies(): LocalizedAnomaly[] {
     if (this.kind === 'wormhole') return [this.primaryWormhole];
     if (this.kind === 'rp3') return [this.rp3Anomaly];
@@ -373,6 +388,9 @@ export class LocalSurgeryWorld {
     if (kind === 'arboretum') {
       // Grand South Arrival Terrace overlooking the 56m x 56m 7-specimen Portal Arboretum!
       this.recenter([0, EYE_HEIGHT, 15.8], 0, 0);
+    } else if (kind === 'smooth-twist') {
+      // Standing in flat R^3 facing the smooth localized twist metric centered at (0, 1.60, 0)
+      this.recenter([0, TWIST_HALL_HEIGHT * 0.5, 7.6], 0, 0);
     } else if (kind === 'wormhole') {
       this.recenter([0, EYE_HEIGHT, this.primaryWormhole.config.pavilionWalls ? 12.2 : 8.6], 0, 0);
     } else if (kind === 'flat-mirror') {
@@ -466,6 +484,10 @@ export class LocalSurgeryWorld {
 
   updateFlatMirror(patch: Partial<FlatMirrorConfig>): void {
     this.flatMirrorCfg = { ...this.flatMirrorCfg, ...patch };
+  }
+
+  updateSmoothTwist(patch: Partial<SmoothTwistConfig>): void {
+    this.smoothTwistCfg = { ...this.smoothTwistCfg, ...patch };
   }
 
   updateSaddlePillar(patch: Partial<SaddlePillarConfig>): void {
@@ -600,13 +622,15 @@ export class LocalSurgeryWorld {
     const inverted = frame.up[1] < -0.2;
     const floorY = this.kind === 'screw'
       ? screwStoryIndex(pos[1], EYE_HEIGHT, this.screwCfg.burgersH) * this.screwCfg.burgersH
-      : (this.kind === 'rp3' && inverted ? 2 * EYE_HEIGHT : 0);
+      : (this.kind === 'rp3' && inverted
+        ? 2 * EYE_HEIGHT
+        : (this.kind === 'smooth-twist' && inverted ? TWIST_HALL_HEIGHT : 0));
     const marker: PlacedMarker = {
       id: this.nextMarkerId++,
       pos: [pos[0], floorY, pos[2]],
       fwd,
       right,
-      up: [0, this.kind === 'rp3' && inverted ? -1 : 1, 0],
+      up: [0, (this.kind === 'rp3' || this.kind === 'smooth-twist') && inverted ? -1 : 1, 0],
       handedness: frameHandedness(frame),
       sheet: this.sheet,
       scale: this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0,
@@ -736,6 +760,37 @@ export class LocalSurgeryWorld {
     const localDir = norm3([lr, lu, lb]);
 
     if (this.chart.kind === 'exterior') {
+      // Smooth Localized Twist Metric: integrate exact geodesic + Cartan Levi-Civita parallel transport!
+      if (this.kind === 'smooth-twist') {
+        const prevZ = this.chart.pos[2];
+        const stepped = stepSmoothTwistGeodesic(
+          this.smoothTwistCfg,
+          this.chart.pos,
+          this.chart.frame,
+          localDir,
+          ds,
+          4,
+        );
+        const pNext: Vec3 = [
+          Math.max(-TWIST_HALL_HALF_X + 0.55, Math.min(TWIST_HALL_HALF_X - 0.55, stepped.pos[0])),
+          Math.max(0.36, Math.min(TWIST_HALL_HEIGHT - 0.36, stepped.pos[1])),
+          Math.max(-TWIST_HALL_HALF_Z + 0.55, Math.min(TWIST_HALL_HALF_Z - 0.55, stepped.pos[2])),
+        ];
+        const rhoNext = Math.hypot(pNext[0], pNext[1] - this.smoothTwistCfg.centerY);
+        const inZone = Math.abs(pNext[2]) < this.smoothTwistCfg.halfLength && rhoNext < this.smoothTwistCfg.rOut;
+        if (grounded && !inZone && Math.abs(stepped.frame.up[1]) > 0.72) {
+          pNext[1] += (this.smoothTwistCfg.centerY - pNext[1]) * 0.25;
+        }
+        if (rhoNext < this.smoothTwistCfg.rOut && ((prevZ >= 0 && pNext[2] < 0) || (prevZ <= 0 && pNext[2] > 0))) {
+          this.crossings += 1;
+        }
+        const rollAngleDeg = Math.atan2(stepped.frame.up[0], stepped.frame.up[1]) * (180 / Math.PI);
+        this.holonomyDeg = ((rollAngleDeg % 360) + 360) % 360;
+        this.chart = { kind: 'exterior', pos: pNext, frame: stepped.frame };
+        this.recordTrail(false);
+        return;
+      }
+
       const worldDir = norm3(combineFrameVec(this.chart.frame, localDir));
       const p0 = this.chart.pos;
       const rawNext = addScaled3(p0, worldDir, ds);
