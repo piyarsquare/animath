@@ -843,7 +843,8 @@ export function buildCourtyardWorld(
 }
 
 /**
- * Build the 4-wall walkable Escher Quarter-Turn Atrium (10 m x 10 m x 31 m).
+ * Build the 4-deck Open-Air Sunlit Escher Quarter-Turn Observatory Pavilion (10 m x 10 m x 31 m)
+ * set in a bright ambient botanical courtyard & open sky — ZERO opaque hallway walls!
  */
 export function buildQuarterTurnWorld(
   cfg: QuarterTurnConfig,
@@ -853,46 +854,64 @@ export function buildQuarterTurnWorld(
   const H = cfg.atriumHalf;
   const HZ = cfg.atriumHalfZ;
   const len = HZ * 2;
+  const walkW = 5.2; // airy open promenade on each of the 4 sides, leaving 4.8m wide sunlit sky bays on every corner!
 
-  // Four distinct walkable walls with travertine border + colored central runner + stone pilasters
   const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2f68bd, roughness: 0.36, metalness: 0.14 });
   const wallMatsFixed = [mats.terracotta, cobaltBright, mats.jadeStone, mats.bronze];
 
-  // Warm basilica interior lights so all 4 walkable walls glow evenly
+  // Soft warm pavilion fill lights
   for (const lz of [-9, 0, 9]) {
-    const pt = new THREE.PointLight(0xfff1dc, 22, 24, 1.3);
+    const pt = new THREE.PointLight(0xfff4e2, 10, 24, 1.35);
     pt.position.set(0, 0, lz);
     root.add(pt);
   }
 
+  // Ambient sunlit garden courtyard surrounding the open-air pavilion on the ground plane (y = -H - 0.18)
+  const ambientGround = new THREE.Mesh(new THREE.PlaneGeometry(78, 78), mats.pavingSheet0);
+  ambientGround.rotation.x = -Math.PI * 0.5;
+  ambientGround.position.y = -H - 0.18;
+  root.add(ambientGround);
+  for (const [tx, tz] of [
+    [-12.5, -10], [-12.5, 0], [-12.5, 10],
+    [12.5, -10], [12.5, 0], [12.5, 10],
+    [-8.5, -21], [8.5, -21], [-8.5, 21], [8.5, 21],
+  ]) {
+    const tg = new THREE.Group();
+    tg.position.set(tx, -H - 0.18, tz);
+    addCedarTree(tg, 0, 0, 1.25, mats, false);
+    root.add(tg);
+  }
+  // Ambient garden perimeter walls (low sunlit ashlar limestone so open sky dominates!)
+  for (const s of [-1, 1]) {
+    addBox(root, 56, 2.2, 0.55, 0, -H + 0.92, s * 28, mats.limestone);
+    addBox(root, 0.55, 2.2, 56, s * 28, -H + 0.92, 0, mats.limestone);
+  }
+
+  // Four open-air walkable Escher promenade decks (Terracotta Floor, Cobalt East, Emerald Ceiling, Ochre West)
   for (let side = 0; side < 4; side++) {
     const wg = new THREE.Group();
     wg.rotation.z = side * (Math.PI * 0.5);
 
-    // Base walkable travertine surface at local y = -H (slight 0.08m overlap prevents corner slivers)
-    const base = new THREE.Mesh(new THREE.PlaneGeometry(H * 2 + 0.08, len + 0.08), mats.pavingSheet0);
-    base.rotation.x = -Math.PI * 0.5;
-    base.position.set(0, -H, 0);
-    base.receiveShadow = true;
-    wg.add(base);
+    // Walkable travertine promenade slab (5.2 m wide, with sunlit open sky bays beyond ±2.6 m!)
+    addBox(wg, walkW, 0.24, len, 0, -H - 0.12, 0, mats.pavingSheet0, true);
 
     // Distinct color-coded central runner carpet along Z
-    const runner = new THREE.Mesh(new THREE.PlaneGeometry(3.2, len - 1.2), wallMatsFixed[side]);
+    const runner = new THREE.Mesh(new THREE.PlaneGeometry(3.0, len - 1.2), wallMatsFixed[side]);
     runner.rotation.x = -Math.PI * 0.5;
-    runner.position.set(0, -H + 0.015, 0);
+    runner.position.set(0, -H + 0.018, 0);
     wg.add(runner);
 
-    // Periodic architectural ribs & warm sconce lights along this wall
-    for (let z = -12; z <= 12; z += 6) {
-      if (Math.abs(z - cfg.zSouth) < 1.2 || Math.abs(z - cfg.zNorth) < 1.2) continue;
-      addBox(wg, 0.35, 0.25, 0.35, -H + 0.4, -H + 0.125, z, mats.warmStone);
-      addBox(wg, 0.35, 0.25, 0.35, H - 0.4, -H + 0.125, z, mats.warmStone);
-      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), mats.sconceGlow);
-      glow.position.set(-H + 0.65, -H + 0.42, z);
-      wg.add(glow);
+    // Low classical stone curbs & slender open colonnade balusters along both promenade edges
+    for (const sx of [-1, 1]) {
+      addBox(wg, 0.22, 0.28, len, sx * (walkW * 0.5 - 0.11), -H + 0.14, 0, mats.warmStone);
+      addBox(wg, 0.14, 0.08, len, sx * (walkW * 0.5 - 0.11), -H + 0.86, 0, mats.gildedGold);
+      for (let z = -12; z <= 12; z += 4) {
+        if (Math.abs(z - cfg.zSouth) < 1.1 || Math.abs(z - cfg.zNorth) < 1.1) continue;
+        addCyl(wg, 0.07, 0.08, 0.62, 8, sx * (walkW * 0.5 - 0.11), -H + 0.56, z, mats.creamMarble);
+      }
     }
 
-    // Two square bronze doorframes on this wall at z = +3.5 and z = -3.5
+    // Two freestanding square bronze doorframes on this deck at z = +3.5 and z = -3.5
     const ds = cfg.doorSize;
     const hw = ds * 0.5;
     for (const zPlane of [cfg.zSouth, cfg.zNorth]) {
@@ -902,25 +921,32 @@ export function buildQuarterTurnWorld(
       wg.add(df);
     }
 
+    // Open-air archway signage at North & South ends of each deck (sky & trees visible around it!)
+    for (const s of [-1, 1]) {
+      const signG = new THREE.Group();
+      signG.position.set(0, -H + 1.85, s * (HZ - 0.4));
+      if (s > 0) signG.rotation.y = Math.PI;
+      addBox(signG, 3.1, 1.45, 0.10, 0, 0, 0, mats.bronze);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(2.94, 1.30), mats.helloSign);
+      face.position.z = 0.06;
+      signG.add(face);
+      wg.add(signG);
+    }
+
     root.add(wg);
   }
 
-  // Luminous stained-glass rose window end walls at z = ±HZ
+  // Four open corner gilded structural tie-beams framing the sky bays like an observatory pavilion
+  for (const cx of [-H, H]) {
+    for (const cy of [-H, H]) {
+      addBox(root, 0.24, 0.24, len, cx, cy, 0, mats.creamMarble);
+    }
+  }
+  // Open-work compass medallions hovering cleanly at North & South open sky portals
   for (const s of [-1, 1]) {
-    const endWall = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), mats.limestone);
-    endWall.position.set(0, 0, s * HZ);
-    if (s > 0) endWall.rotation.y = Math.PI;
-    root.add(endWall);
-
-    const rose = new THREE.Mesh(new THREE.CircleGeometry(3.2, 32), s < 0 ? mats.compassRose : mats.clockDial);
-    rose.position.set(0, 0, s * (HZ - 0.04));
-    if (s > 0) rose.rotation.y = Math.PI;
-    root.add(rose);
-
-    const hello = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.5), mats.helloSign);
-    hello.position.set(0, -H + 1.8, s * (HZ - 0.06));
-    if (s > 0) hello.rotation.y = Math.PI;
-    root.add(hello);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.08, 10, 36), mats.gildedGold);
+    ring.position.set(0, 0, s * (HZ - 0.2));
+    root.add(ring);
   }
 
   return root;
@@ -1302,49 +1328,49 @@ export function buildThroatInteriorScene(
     side: THREE.DoubleSide,
   });
 
-  // Smooth C^2 curved gallery shell (warm sunlit fluted alabaster in open mode, ashlar limestone in Stone-Room mode)
-  const samples = 52;
-  const pts: THREE.Vector2[] = [];
-  for (let i = 0; i <= samples; i++) {
-    const u = i / samples; // 0 at exit (-Lvis) -> 1 at entry (+Lvis)
-    const ell = -co.halfLength + 2 * co.halfLength * u;
-    const r = Math.max(0.52, evalThroatRadius(co, ell).r);
-    const z = -Lvis + 2 * Lvis * u;
-    pts.push(new THREE.Vector2(r, z));
+  // In Stone-Room mode (pavilionWalls = true), enclose the throat in solid limestone masonry.
+  // In default open-air mode, leave the perimeter WIDE OPEN to a live panoramic ambient sky sphere
+  // showing the real exterior courtyard / Cloister Hall 360° all around you!
+  let nakedSkyMat: THREE.MeshBasicMaterial | null = null;
+  if (pavilionWalls) {
+    const samples = 52;
+    const pts: THREE.Vector2[] = [];
+    for (let i = 0; i <= samples; i++) {
+      const u = i / samples; // 0 at exit (-Lvis) -> 1 at entry (+Lvis)
+      const ell = -co.halfLength + 2 * co.halfLength * u;
+      const r = Math.max(0.52, evalThroatRadius(co, ell).r);
+      const z = -Lvis + 2 * Lvis * u;
+      pts.push(new THREE.Vector2(r, z));
+    }
+    const tunnelGeo = new THREE.LatheGeometry(pts, 44);
+    const wallMat = new THREE.MeshStandardMaterial({
+      map: mats.limestone.map,
+      color: isRP3 ? 0xb5a4c8 : 0xd8c8ae,
+      roughness: 0.72,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    extraMaterials.push(wallMat);
+    const tunnel = new THREE.Mesh(tunnelGeo, wallMat);
+    tunnel.rotation.x = Math.PI * 0.5;
+    scene.add(tunnel);
+  } else {
+    nakedSkyMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.BackSide });
+    const skyShell = new THREE.Mesh(new THREE.SphereGeometry(28, 32, 20), nakedSkyMat);
+    skyShell.name = 'throat-ambient-sky';
+    scene.add(skyShell);
   }
-  const tunnelGeo = new THREE.LatheGeometry(pts, 44);
-  const wallMat = pavilionWalls
-    ? new THREE.MeshStandardMaterial({
-        map: mats.limestone.map,
-        color: isRP3 ? 0xb5a4c8 : 0xd8c8ae,
-        roughness: 0.72,
-        metalness: 0.08,
-        side: THREE.DoubleSide,
-      })
-    : new THREE.MeshStandardMaterial({
-        map: mats.limestone.map,
-        color: isRP3 ? 0xcbc2dc : 0xcbd7e4,
-        emissive: isRP3 ? 0x1a1428 : 0x121d2a,
-        emissiveIntensity: 0.14,
-        roughness: 0.55,
-        metalness: 0.10,
-        side: THREE.DoubleSide,
-      });
-  extraMaterials.push(wallMat);
-  const tunnel = new THREE.Mesh(tunnelGeo, wallMat);
-  tunnel.rotation.x = Math.PI * 0.5;
-  scene.add(tunnel);
 
-  // 13 slender curved meridian ribs showing exact throat constriction & flare (golden ring at waist z = 0!)
-  const ribCount = 13;
+  // Slender open-work curved meridian ribs showing exact throat constriction & flare (golden ring at waist z = 0!)
+  const ribCount = pavilionWalls ? 13 : 7;
   for (let i = 0; i < ribCount; i++) {
-    const frac = -0.94 + (1.88 * i) / (ribCount - 1);
+    const frac = -0.92 + (1.84 * i) / (ribCount - 1);
     const ell = frac * co.halfLength;
     const z = -frac * Lvis;
     const r = Math.max(0.50, evalThroatRadius(co, ell).r) - 0.015;
     const isWaist = Math.abs(frac) < 0.04;
     const rib = new THREE.Mesh(
-      new THREE.TorusGeometry(r, isWaist ? 0.055 : 0.026, 10, 44),
+      new THREE.TorusGeometry(r, isWaist ? 0.044 : 0.020, 10, 44),
       isWaist ? mats.gildedGold : (isRP3 ? mats.amethystTrim : mats.bronze),
     );
     rib.position.z = z;
@@ -1352,8 +1378,8 @@ export function buildThroatInteriorScene(
 
     if (i % 2 === 1) {
       for (const s of [-1, 1]) {
-        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), mats.sconceGlow);
-        sc.position.set(s * (r - 0.05), 0.0, z);
+        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.056, 8, 8), mats.sconceGlow);
+        sc.position.set(s * (r - 0.045), 0.0, z);
         scene.add(sc);
       }
     }
@@ -1361,26 +1387,24 @@ export function buildThroatInteriorScene(
 
   let rp3Ribbons: THREE.Group | null = null;
   if (isRP3) {
-    // Smooth 180° helical floor-to-ceiling & ceiling-to-floor walkway ribbons!
-    // Entry (+Lvis): Terracotta at BOTTOM (-PI/2), Emerald at TOP (+PI/2).
-    // Exit  (-Lvis): Terracotta at TOP (+PI/2), Emerald at BOTTOM (-PI/2) — exact continuation of Twin-Deck Hall!
+    // Open-work 180° helical floor-to-ceiling & ceiling-to-floor walkway ribbons (narrow enough to leave 80%+ ambient view open!)
     rp3Ribbons = new THREE.Group();
     rp3Ribbons.name = 'rp3-helical-ribbons';
 
-    const terraGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, Math.PI, 0.46);
+    const terraGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, Math.PI, 0.28);
     const terraMat = new THREE.MeshStandardMaterial({
       color: 0xbf4c28,
       emissive: 0x3b1206,
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.22,
       roughness: 0.55,
       metalness: 0.06,
       side: THREE.DoubleSide,
     });
-    const jadeGeo = makeHelicalRibbonGeo(co, Lvis, Math.PI * 0.5, Math.PI, 0.46);
+    const jadeGeo = makeHelicalRibbonGeo(co, Lvis, Math.PI * 0.5, Math.PI, 0.28);
     const jadeMat = new THREE.MeshStandardMaterial({
       color: 0x147a52,
       emissive: 0x05281a,
-      emissiveIntensity: 0.25,
+      emissiveIntensity: 0.22,
       roughness: 0.52,
       metalness: 0.08,
       side: THREE.DoubleSide,
@@ -1390,28 +1414,28 @@ export function buildThroatInteriorScene(
 
     // 4 gleaming gilded helical edge rails emphasizing the gentle 180° spiral twist
     for (const [baseAng, offset] of [
-      [-Math.PI * 0.5, -0.44],
-      [-Math.PI * 0.5, 0.44],
-      [Math.PI * 0.5, -0.44],
-      [Math.PI * 0.5, 0.44],
+      [-Math.PI * 0.5, -0.27],
+      [-Math.PI * 0.5, 0.27],
+      [Math.PI * 0.5, -0.27],
+      [Math.PI * 0.5, 0.27],
     ]) {
       const railPts: THREE.Vector3[] = [];
       for (let i = 0; i <= 36; i++) {
         const u = i / 36;
         const z = Lvis * (1 - 2 * u);
         const ell = -co.halfLength * (1 - 2 * u);
-        const r = Math.max(0.49, evalThroatRadius(co, ell).r) - 0.035;
+        const r = Math.max(0.49, evalThroatRadius(co, ell).r) - 0.032;
         const w = u * u * u * (u * (u * 6 - 15) + 10);
         const ang = baseAng + Math.PI * w + offset;
         railPts.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, z));
       }
-      const railGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), 36, 0.024, 6, false);
+      const railGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), 36, 0.020, 6, false);
       rp3Ribbons.add(new THREE.Mesh(railGeo, mats.gildedGold));
     }
     scene.add(rp3Ribbons);
   } else {
-    // Mirror Wormhole: smooth travertine walkway ribbon along bottom + cyan LEFT & magenta RIGHT chiral rails!
-    const floorGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, 0, 0.50);
+    // Mirror Wormhole: slender travertine walkway ribbon along bottom + cyan LEFT & magenta RIGHT chiral rails!
+    const floorGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, 0, 0.34);
     const floorMat = new THREE.MeshStandardMaterial({
       map: mats.pavingSheet0.map,
       color: 0xe6dac4,
@@ -1465,7 +1489,7 @@ export function buildThroatInteriorScene(
   nearCap.name = 'throat-near-cap';
   scene.add(nearCap);
 
-  return { scene, farPortalMat, nearPortalMat, nakedSkyMat: null, rp3Ribbons, extraMaterials, visualHalfLen: Lvis };
+  return { scene, farPortalMat, nearPortalMat, nakedSkyMat, rp3Ribbons, extraMaterials, visualHalfLen: Lvis };
 }
 
 /**
@@ -1588,6 +1612,19 @@ export function buildRP3TwinDeckWorld(
   // Side asymmetric banners: WEST clock & banner (upright) on West, EAST jade banner (inverted) on East
   addDeckSign(-12.2, -1.5, Math.PI * 0.5, false, mats.clockDial);
   addDeckSign(12.2, 1.5, -Math.PI * 0.5, true, mats.eastBanner);
+
+  // Exterior ambient botanical garden visible right outside the open clerestory colonnades!
+  const outerLawn = new THREE.Mesh(new THREE.PlaneGeometry(72, 72), mats.pavingSheet0);
+  outerLawn.rotation.x = -Math.PI * 0.5;
+  outerLawn.position.y = -0.14;
+  root.add(outerLawn);
+  for (const [tx, tz] of [
+    [-21, -13], [-21, -3], [-21, 7], [-21, 16],
+    [21, -14], [21, -4], [21, 6], [21, 15],
+    [-10, -21], [10, -21], [-10, 21], [10, 21],
+  ]) {
+    addCedarTree(root, tx, tz, 1.15, mats, false);
+  }
 
   return root;
 }

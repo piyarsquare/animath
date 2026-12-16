@@ -338,11 +338,12 @@ void main() {
 }
 `;
 
-/** Open-air smooth blending sky sphere for Naked-Sphere Wormhole / RP^3 throat traversal. */
+/** Open-air panoramic ambient sky sphere for Wormhole / RP^3 throat traversal (0 loops). */
 export const NAKED_THROAT_SKY_FS = /* glsl */ `
 precision highp float;
 uniform samplerCube uNearCube;
 uniform samplerCube uFarCube;
+uniform mat3 uThroatToWorld;
 uniform vec3 uGluing;
 uniform float uProgress;
 uniform vec3 uAccent;
@@ -350,15 +351,14 @@ varying vec3 vWorldPos;
 
 void main() {
   vec3 dir = normalize(vWorldPos);
-  vec3 nearCol = textureCube(uNearCube, dir).rgb;
-  vec3 farDir = normalize(vec3(uGluing.x * dir.x, uGluing.y * dir.y, dir.z));
-  vec3 farCol = textureCube(uFarCube, farDir).rgb;
-  // Smooth hemispherical + progress transition as you glide through the waist (ell: -L -> +L)
-  float fwdBias = smoothstep(0.35, -0.35, dir.z);
+  vec3 wNear = normalize(uThroatToWorld * dir);
+  vec3 nearCol = textureCube(uNearCube, wNear).rgb;
+  vec3 wFar = normalize(uGluing * wNear);
+  vec3 farCol = textureCube(uFarCube, wFar).rgb;
+  float fwdBias = smoothstep(0.38, -0.38, dir.z);
   float blend = clamp(mix(fwdBias, uProgress, 0.55), 0.0, 1.0);
   vec3 col = mix(nearCol, farCol, blend);
-  // Subtle waist lensing shimmer around the equator when passing ell = 0
-  float waistPulse = exp(-pow((uProgress - 0.5) * 3.8, 2.0)) * (1.0 - abs(dir.z)) * 0.22;
+  float waistPulse = exp(-pow((uProgress - 0.5) * 3.8, 2.0)) * (1.0 - abs(dir.z)) * 0.16;
   col += uAccent * waistPulse;
   gl_FragColor = vec4(col, 1.0);
   #include <tonemapping_fragment>

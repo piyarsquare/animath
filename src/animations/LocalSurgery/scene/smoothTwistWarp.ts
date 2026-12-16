@@ -180,8 +180,10 @@ export interface SmoothTwistWorldHandle {
 }
 
 /**
- * Finely subdivided 3D Twin-Deck Classical Cloister Hall whose surfaces smoothly
- * curve along the analytical optical twist metric with ZERO fragment shader loops.
+ * Open-Air Sunlit Botanical Courtyard & Translucent Sky-Pergola whose entire ambient
+ * geometry (paving, low Tuscan garden walls, cedar trees, classical colonnade, emerald
+ * upper sky-deck, and HELLO signs) curves seamlessly along the zero-loop analytical
+ * optical twist metric — ZERO opaque bunker walls and ZERO shader loops!
  */
 export function buildSmoothTwistWorld(
   mats: SurgeryMaterials,
@@ -206,23 +208,27 @@ export function buildSmoothTwistWorld(
   const terraMat = wrap(mats.terracotta, 'terra', -2);
   const jadeMat = wrap(mats.jadeStone, 'jade', -2);
   const goldMat = wrap(mats.gildedGold, 'gold', -3);
+  const brickMat = wrap(mats.limestone, 'brick');
   const stoneMat = wrap(mats.warmStone, 'stone');
   const marbleMat = wrap(mats.creamMarble, 'marble');
   const cobaltMat = wrap(mats.cobaltCeramic, 'cobalt');
   const bronzeMat = wrap(mats.bronze, 'bronze');
-  const slateMat = wrap(mats.darkSlate, 'slate');
+  const barkMat = wrap(mats.cedarBark, 'bark');
+  const folMat = wrap(mats.cedarFoliage, 'fol');
   const compassMat = wrap(mats.compassRose, 'compass', -4);
   const helloMat = wrap(mats.helloSign, 'hello');
   const clockMat = wrap(mats.clockDial, 'clock');
   const eastMat = wrap(mats.eastBanner, 'east');
 
-  const W = TWIST_HALL_HALF_X * 2;
-  const D = TWIST_HALL_HALF_Z * 2;
   const H = TWIST_HALL_HEIGHT;
+  const courtW = 34;
+  const courtD = 34;
+  const deckW = 7.6; // Airy open-sided overhead sky-pergola (leaves wide sunlit sky & garden open on both sides!)
+  const deckD = 26;
 
-  // Soft even warm cloister lighting on both decks (no harsh specular hotspot)
+  // Soft warm daylight fill under the emerald pergola (no blown-out glare)
   for (const [lx, lz] of [[0, 7.5], [0, -7.5], [6.5, 0], [-6.5, 0]]) {
-    const pt = new THREE.PointLight(0xfff3de, 8.5, 24, 1.35);
+    const pt = new THREE.PointLight(0xfff5e4, 6.5, 24, 1.4);
     pt.position.set(lx, H * 0.5, lz);
     root.add(pt);
   }
@@ -236,85 +242,107 @@ export function buildSmoothTwistWorld(
     return mesh;
   };
 
-  // ── Lower Deck (y = 0, Travertine + Terracotta Runner + Brass Trim + Compass Roses) ──
-  addMesh(new THREE.PlaneGeometry(W, D, 96, 96), floorMat, [0, 0, 0], [-Math.PI * 0.5, 0, 0]);
-  addMesh(new THREE.PlaneGeometry(2.65, D - 1.2, 18, 96), terraMat, [0, 0.032, 0], [-Math.PI * 0.5, 0, 0]);
+  // ── Open Sunlit Travertine Courtyard Floor (y = 0, 34 m × 34 m) ──
+  addMesh(new THREE.PlaneGeometry(courtW, courtD, 96, 96), floorMat, [0, 0, 0], [-Math.PI * 0.5, 0, 0]);
+  addMesh(new THREE.PlaneGeometry(2.65, deckD - 0.8, 18, 96), terraMat, [0, 0.032, 0], [-Math.PI * 0.5, 0, 0]);
   for (const sx of [-1.36, 1.36]) {
-    addMesh(new THREE.PlaneGeometry(0.11, D - 1.2, 2, 96), goldMat, [sx, 0.038, 0], [-Math.PI * 0.5, 0, 0]);
+    addMesh(new THREE.PlaneGeometry(0.11, deckD - 0.8, 2, 96), goldMat, [sx, 0.038, 0], [-Math.PI * 0.5, 0, 0]);
   }
   for (const cz of [7.2, -7.2]) {
     addMesh(new THREE.CircleGeometry(1.9, 44), compassMat, [0, 0.044, cz], [-Math.PI * 0.5, 0, 0]);
   }
 
-  // ── Upper Deck (y = 3.20, Emerald Marble + Emerald Runner + Brass Trim + Compass Roses) ──
-  addMesh(new THREE.PlaneGeometry(W, D, 96, 96), ceilMat, [0, H, 0], [Math.PI * 0.5, 0, 0]);
-  addMesh(new THREE.PlaneGeometry(2.65, D - 1.2, 18, 96), jadeMat, [0, H - 0.032, 0], [Math.PI * 0.5, 0, 0]);
+  // ── Open-Sided Upper Emerald Conservatory Sky-Deck (y = 3.20 m, 7.6 m wide so sky & trees frame both sides!) ──
+  addMesh(new THREE.PlaneGeometry(deckW, deckD, 44, 96), ceilMat, [0, H, 0], [Math.PI * 0.5, 0, 0]);
+  // Top cap facing sky so walking around outside shows a crisp marble pergola roof
+  addMesh(new THREE.PlaneGeometry(deckW, deckD, 24, 64), marbleMat, [0, H + 0.08, 0], [-Math.PI * 0.5, 0, 0]);
+  addMesh(new THREE.PlaneGeometry(2.65, deckD - 0.8, 18, 96), jadeMat, [0, H - 0.032, 0], [Math.PI * 0.5, 0, 0]);
   for (const sx of [-1.36, 1.36]) {
-    addMesh(new THREE.PlaneGeometry(0.11, D - 1.2, 2, 96), goldMat, [sx, H - 0.038, 0], [Math.PI * 0.5, 0, 0]);
+    addMesh(new THREE.PlaneGeometry(0.11, deckD - 0.8, 2, 96), goldMat, [sx, H - 0.038, 0], [Math.PI * 0.5, 0, 0]);
   }
   for (const cz of [7.2, -7.2]) {
     addMesh(new THREE.CircleGeometry(1.9, 44), compassMat, [0, H - 0.044, cz], [Math.PI * 0.5, 0, 0]);
   }
-
-  // ── Classical Enclosed Cloister Walls with Symmetric Wainscoting & Mid-Line Brass Molding ──
-  // West & East walls
-  addMesh(new THREE.PlaneGeometry(D, H, 72, 16), stoneMat, [-TWIST_HALL_HALF_X, H * 0.5, 0], [0, Math.PI * 0.5, 0]);
-  addMesh(new THREE.PlaneGeometry(D, H, 72, 16), stoneMat, [TWIST_HALL_HALF_X, H * 0.5, 0], [0, -Math.PI * 0.5, 0]);
-  // North & South end walls
-  addMesh(new THREE.PlaneGeometry(W, H, 48, 16), stoneMat, [0, H * 0.5, -TWIST_HALL_HALF_Z], [0, 0, 0]);
-  addMesh(new THREE.PlaneGeometry(W, H, 48, 16), stoneMat, [0, H * 0.5, TWIST_HALL_HALF_Z], [0, Math.PI, 0]);
-
-  // Wainscoting curbs on BOTH lower & upper decks + center brass molding rail
-  for (const s of [-1, 1]) {
-    addMesh(new THREE.BoxGeometry(W, 0.38, 0.24, 32, 2, 1), slateMat, [0, 0.19, s * (TWIST_HALL_HALF_Z - 0.12)]);
-    addMesh(new THREE.BoxGeometry(W, 0.38, 0.24, 32, 2, 1), slateMat, [0, H - 0.19, s * (TWIST_HALL_HALF_Z - 0.12)]);
-    addMesh(new THREE.BoxGeometry(0.24, 0.38, D, 1, 2, 48), slateMat, [s * (TWIST_HALL_HALF_X - 0.12), 0.19, 0]);
-    addMesh(new THREE.BoxGeometry(0.24, 0.38, D, 1, 2, 48), slateMat, [s * (TWIST_HALL_HALF_X - 0.12), H - 0.19, 0]);
-    addMesh(new THREE.BoxGeometry(0.08, 0.08, D, 1, 1, 48), goldMat, [s * (TWIST_HALL_HALF_X - 0.05), H * 0.5, 0]);
-    addMesh(new THREE.BoxGeometry(W, 0.08, 0.08, 32, 1, 1), goldMat, [0, H * 0.5, s * (TWIST_HALL_HALF_Z - 0.05)]);
+  // Gilded pergola eaves along East/West edges of upper sky-deck
+  for (const sx of [-deckW * 0.5, deckW * 0.5]) {
+    addMesh(new THREE.BoxGeometry(0.18, 0.16, deckD, 1, 1, 64), goldMat, [sx, H + 0.02, 0]);
   }
 
-  // ── Flanking Classical Colonnade (subdivided vertically so shafts curve seamlessly through the collar!) ──
-  for (const x of [-5.6, 5.6]) {
-    for (const z of [-10.0, -4.4, 4.4, 10.0]) {
-      addMesh(new THREE.CylinderGeometry(0.32, 0.34, H, 18, 20), marbleMat, [x, H * 0.5, z]);
-      addMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.22, 18, 2), terraMat, [x, 0.11, z]);
-      addMesh(new THREE.CylinderGeometry(0.45, 0.45, 0.22, 18, 2), jadeMat, [x, H - 0.11, z]);
+  // ── Low Sunlit Tuscan Brick Garden Perimeter Walls (h = 1.95 m — WIDE OPEN SKY ABOVE!) ──
+  const wallHalf = 16.4;
+  for (const s of [-1, 1]) {
+    addMesh(new THREE.BoxGeometry(courtW, 1.95, 0.45, 48, 4, 1), brickMat, [0, 0.975, s * wallHalf]);
+    addMesh(new THREE.BoxGeometry(courtW, 0.18, 0.58, 48, 1, 1), stoneMat, [0, 2.02, s * wallHalf]);
+    addMesh(new THREE.BoxGeometry(0.45, 1.95, courtD, 1, 4, 48), brickMat, [s * wallHalf, 0.975, 0]);
+    addMesh(new THREE.BoxGeometry(0.58, 0.18, courtD, 1, 1, 48), stoneMat, [s * wallHalf, 2.02, 0]);
+  }
+  for (let p = -14; p <= 14; p += 7) {
+    for (const s of [-1, 1]) {
+      addMesh(new THREE.BoxGeometry(0.75, 2.45, 0.75, 1, 4, 1), stoneMat, [p, 1.225, s * wallHalf]);
+      addMesh(new THREE.BoxGeometry(0.75, 2.45, 0.75, 1, 4, 1), stoneMat, [s * wallHalf, 1.225, p]);
     }
   }
 
-  // Asymmetric Cobalt-Blue (West) and Terracotta-Gold (East) Landmarks at North & South
-  for (const lz of [-6.4, 6.4]) {
-    addMesh(new THREE.CylinderGeometry(0.42, 0.48, H, 20, 20), cobaltMat, [-4.2, H * 0.5, lz]);
-    addMesh(new THREE.CylinderGeometry(0.42, 0.48, H, 20, 20), terraMat, [4.2, H * 0.5, lz]);
+  // ── Open Classical Colonnade Supporting the Sky-Pergola (clear sightlines out to trees & sky!) ──
+  for (const x of [-3.65, 3.65]) {
+    for (const z of [-10.8, -5.4, 5.4, 10.8]) {
+      addMesh(new THREE.CylinderGeometry(0.24, 0.27, H, 16, 18), marbleMat, [x, H * 0.5, z]);
+      addMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.20, 16, 2), terraMat, [x, 0.10, z]);
+      addMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.20, 16, 2), jadeMat, [x, H - 0.10, z]);
+    }
   }
 
-  // ── Dual HELLO Signs at North & South (Left upright, Right inverted 180°) + Side Banners ──
+  // ── Ambient Botanical Cedar Trees & Asymmetric Landmarks in the Open Courtyard ──
+  const addWarpedCedar = (tx: number, tz: number, sc: number) => {
+    addMesh(new THREE.BoxGeometry(1.4 * sc, 0.44 * sc, 1.4 * sc, 2, 2, 2), stoneMat, [tx, 0.22 * sc, tz]);
+    addMesh(new THREE.CylinderGeometry(0.15 * sc, 0.22 * sc, 2.2 * sc, 10, 6), barkMat, [tx, 1.25 * sc, tz]);
+    addMesh(new THREE.CylinderGeometry(0.18 * sc, 1.38 * sc, 1.55 * sc, 12, 4), folMat, [tx, 2.35 * sc, tz]);
+    addMesh(new THREE.CylinderGeometry(0.15 * sc, 1.12 * sc, 1.45 * sc, 12, 4), folMat, [tx, 3.35 * sc, tz]);
+    addMesh(new THREE.CylinderGeometry(0.06 * sc, 0.78 * sc, 1.30 * sc, 12, 4), folMat, [tx, 4.30 * sc, tz]);
+  };
+  for (const [tx, tz, sc] of [
+    [-9.5, -9.5, 1.05], [9.5, -9.5, 1.05], [-9.5, 9.5, 1.05], [9.5, 9.5, 1.05],
+    [-11.5, -1.5, 1.15], [11.5, 1.5, 1.15], [-6.8, -13.2, 0.95], [6.8, -13.2, 0.95],
+  ] as const) {
+    addWarpedCedar(tx, tz, sc);
+  }
+
+  // Asymmetric Cobalt-Blue (West) and Terracotta-Gold (East) Landmarks standing tall in open sunlight
+  for (const lz of [-6.4, 6.4]) {
+    addMesh(new THREE.CylinderGeometry(0.46, 0.54, 4.8, 20, 20), cobaltMat, [-6.4, 2.4, lz]);
+    addMesh(new THREE.CylinderGeometry(0.46, 0.54, 4.8, 20, 20), terraMat, [6.4, 2.4, lz]);
+  }
+
+  // ── Dual Open-Air HELLO Signs at North & South (Left upright, Right inverted 180°) + Side Banners ──
   const addSign = (x: number, z: number, rotY: number, inverted: boolean, mat: THREE.Material) => {
     const g = new THREE.Group();
     g.position.set(x, H * 0.5, z);
     g.rotation.y = rotY;
     if (inverted) g.rotation.z = Math.PI;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.9, 1.38, 0.12, 12, 6, 1), bronzeMat);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(2.8, 1.34, 0.12, 12, 6, 1), bronzeMat);
     frame.frustumCulled = false;
     g.add(frame);
-    const f = new THREE.Mesh(new THREE.PlaneGeometry(2.74, 1.24, 12, 6), mat);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(2.64, 1.20, 12, 6), mat);
     f.position.z = 0.068;
     f.frustumCulled = false;
     g.add(f);
-    const b = new THREE.Mesh(new THREE.PlaneGeometry(2.74, 1.24, 12, 6), mat);
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(2.64, 1.20, 12, 6), mat);
     b.rotation.y = Math.PI;
     b.position.z = -0.068;
     b.frustumCulled = false;
     g.add(b);
     root.add(g);
   };
-  addSign(-2.1, -12.6, 0, false, helloMat);
-  addSign(2.1, -12.6, 0, true, helloMat);
-  addSign(2.1, 12.6, Math.PI, false, helloMat);
-  addSign(-2.1, 12.6, Math.PI, true, helloMat);
-  addSign(-10.8, 0, Math.PI * 0.5, false, clockMat);
-  addSign(10.8, 0, -Math.PI * 0.5, true, eastMat);
+  addSign(-1.9, -12.6, 0, false, helloMat);
+  addSign(1.9, -12.6, 0, true, helloMat);
+  addSign(1.9, 12.6, Math.PI, false, helloMat);
+  addSign(-1.9, 12.6, Math.PI, true, helloMat);
+  addSign(-12.5, 0, Math.PI * 0.5, false, clockMat);
+  addSign(12.5, 0, -Math.PI * 0.5, true, eastMat);
+
+  // Keep unused imports referenced cleanly via hall bounds
+  void TWIST_HALL_HALF_X;
+  void TWIST_HALL_HALF_Z;
 
   return { root, extraMaterials };
 }

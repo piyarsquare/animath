@@ -40,11 +40,13 @@ import {
   LIVE_THROAT_CAP_FS,
   MIRROR_BLIT_FS,
   MIRROR_BLIT_VS,
+  NAKED_THROAT_SKY_FS,
   PORTAL_WINDOW_FS,
   PORTAL_WINDOW_VS,
   SKY_DOME_FS,
   SKY_DOME_VS,
   SPHERE_PORTAL_VS,
+  THROAT_CAP_VS,
   THROAT_SPHERE_FS,
 } from './portalShaders';
 import {
@@ -254,6 +256,7 @@ interface ThroatSceneCache {
   scene: THREE.Scene;
   farCapMat: THREE.ShaderMaterial;
   nearCapMat: THREE.ShaderMaterial;
+  ambientSkyMat: THREE.ShaderMaterial | null;
   farCapMesh: THREE.Mesh;
   nearCapMesh: THREE.Mesh;
   avatar: ChiralAvatarHandle;
@@ -301,15 +304,6 @@ function findPairedPartnerId(id: string): string | null {
     if (tag === 'N') return `qt:S:${(side + 3) % 4}`;
   }
   return null;
-}
-
-function rollZVec(v: THREE.Vector3, a: number): void {
-  const c = Math.cos(a);
-  const s = Math.sin(a);
-  const x = v.x;
-  const y = v.y;
-  v.x = x * c - y * s;
-  v.y = x * s + y * c;
 }
 
 function quinticSmooth(u: number): number {
@@ -1382,6 +1376,7 @@ export class LocalSurgeryRenderer {
     disposeGroupGeometries(cache.scene);
     cache.farCapMat.dispose();
     cache.nearCapMat.dispose();
+    cache.ambientSkyMat?.dispose();
     for (const m of cache.extraMaterials) m.dispose();
     for (const m of cache.avatar.extraMaterials) m.dispose();
   }
@@ -1424,6 +1419,28 @@ export class LocalSurgeryRenderer {
     farCapMesh.material = farCapMat;
     nearCapMesh.material = nearCapMat;
 
+    let ambientSkyMat: THREE.ShaderMaterial | null = null;
+    const skyShell = built.scene.getObjectByName('throat-ambient-sky') as THREE.Mesh | undefined;
+    if (skyShell && built.nakedSkyMat) {
+      built.nakedSkyMat.dispose();
+      ambientSkyMat = new THREE.ShaderMaterial({
+        vertexShader: THROAT_CAP_VS,
+        fragmentShader: NAKED_THROAT_SKY_FS,
+        uniforms: {
+          uNearCube: { value: null },
+          uFarCube: { value: null },
+          uThroatToWorld: { value: new THREE.Matrix3() },
+          uGluing: { value: new THREE.Vector3(isRP3 ? -1 : -1, isRP3 ? -1 : 1, isRP3 ? -1 : 1) },
+          uProgress: { value: 0.5 },
+          uAccent: { value: rim.clone() },
+        },
+        side: THREE.BackSide,
+        depthWrite: false,
+        toneMapped: true,
+      });
+      skyShell.material = ambientSkyMat;
+    }
+
     const avatar = buildChiralAvatar(this.mats);
     avatar.group.visible = false;
     avatar.group.matrixAutoUpdate = false;
@@ -1434,6 +1451,7 @@ export class LocalSurgeryRenderer {
       scene: built.scene,
       farCapMat,
       nearCapMat,
+      ambientSkyMat,
       farCapMesh,
       nearCapMesh,
       avatar,
@@ -2159,6 +2177,18 @@ export class LocalSurgeryRenderer {
         cache.farCapMat.uniforms.uFlipX.value = isFarMirrored !== isThMirrored ? 1.0 : 0.0;
         cache.farCapMat.uniforms.uDistort.value = 0.14 * (1 - sp.mat.uniforms.uCritRatio.value);
         cache.farCapMat.uniforms.uRimStrength.value = 0.24;
+        if (cache.ambientSkyMat) {
+          const sIdx = Math.min(camSheet, sp.outerRTs.length - 1);
+          cache.ambientSkyMat.uniforms.uNearCube.value = sp.outerRTs[sIdx].texture;
+          cache.ambientSkyMat.uniforms.uFarCube.value = sp.innerRTs[sIdx].texture;
+          cache.ambientSkyMat.uniforms.uThroatToWorld.value.set(
+            eRight.x, eUp.x, uDir.x,
+            eRight.y, eUp.y, uDir.y,
+            eRight.z, eUp.z, uDir.z,
+          );
+          cache.ambientSkyMat.uniforms.uGluing.value.set(gx, gy, gz);
+          cache.ambientSkyMat.uniforms.uProgress.value = 0.18;
+        }
 
         this.renderer.setRenderTarget(targetThroatRT);
         this.renderer.clear();
@@ -2295,6 +2325,24 @@ export class LocalSurgeryRenderer {
 
       renderEndPortal(true, this.throatFarRT, cache.farCapMat, cache.farCapMesh, showExtAvatarAtFar);
       renderEndPortal(false, this.throatNearRT, cache.nearCapMat, cache.nearCapMesh, showExtAvatarAtNear);
+      if (cache.ambientSkyMat) {
+        const spMatch = this.spherePortals.find((sp) =>
+          sp.mode !== 2 &&
+          sp.center.distanceToSquared(new THREE.Vector3(mouthACenter[0], mouthACenter[1], mouthACenter[2])) < 0.35,
+        );
+        if (spMatch) {
+          const sIdx = Math.min(currentSheet, spMatch.outerRTs.length - 1);
+          cache.ambientSkyMat.uniforms.uNearCube.value = spMatch.outerRTs[sIdx].texture;
+          cache.ambientSkyMat.uniforms.uFarCube.value = spMatch.innerRTs[sIdx].texture;
+          cache.ambientSkyMat.uniforms.uThroatToWorld.value.set(
+            eRight.x, eUp.x, u.x,
+            eRight.y, eUp.y, u.y,
+            eRight.z, eUp.z, u.z,
+          );
+          cache.ambientSkyMat.uniforms.uGluing.value.set(gDiag[0], gDiag[1], gDiag[2]);
+          cache.ambientSkyMat.uniforms.uProgress.value = Math.max(0, Math.min(1, (Lvis - camPosTh.z) / Math.max(0.01, 2 * Lvis)));
+        }
+      }
       this.renderSceneWithOptionalMirrorFlip(cache.scene, this.mainCam, isThroatMirrored);
     };
 
@@ -2843,31 +2891,6 @@ export class LocalSurgeryRenderer {
         }
       } else {
         this.camLag = null;
-      }
-    }
-
-    // Smooth continuous spatial banking across Quarter-Turn 90° doorways evaluated AT THE CAMERA'S OWN POSITION!
-    if (kind === 'quarter-turn') {
-      const qt = world.quarterTurn;
-      const halfBand = 2.1;
-      const H = qt.atriumHalf;
-      const latDist = Math.min(Math.abs(camPos.x), Math.abs(camPos.y));
-      if (latDist < qt.doorSize * 0.65 && Math.max(Math.abs(camPos.x), Math.abs(camPos.y)) > H - qt.doorSize * 1.15) {
-        const dzS = camPos.z - qt.zSouth;
-        const dzN = camPos.z - qt.zNorth;
-        let qtBankAngle = 0;
-        if (Math.abs(dzS) < halfBand) {
-          const w = quinticSmooth(1 - Math.abs(dzS) / halfBand);
-          qtBankAngle = (dzS >= 0 ? 1 : -1) * (Math.PI * 0.25) * w;
-        } else if (Math.abs(dzN) < halfBand) {
-          const w = quinticSmooth(1 - Math.abs(dzN) / halfBand);
-          qtBankAngle = (dzN >= 0 ? -1 : 1) * (Math.PI * 0.25) * w;
-        }
-        if (Math.abs(qtBankAngle) > 1e-5) {
-          rollZVec(camR, qtBankAngle);
-          rollZVec(camU, qtBankAngle);
-          rollZVec(camB, qtBankAngle);
-        }
       }
     }
 
