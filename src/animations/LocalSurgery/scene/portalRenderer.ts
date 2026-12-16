@@ -254,6 +254,48 @@ interface ThroatSceneCache {
   visualHalfLen: number;
 }
 
+type CamLagState =
+  | { kind: 'sheet'; portalId: string; prevSheet: Sheet3 }
+  | { kind: 'paired'; exitPortalId: string; entryPortalId: string }
+  | {
+      kind: 'sphere-exit';
+      anomalyId: string;
+      isBag: boolean;
+      isRP3: boolean;
+      isArb: boolean;
+      exitedAtFarEnd: boolean;
+      u: THREE.Vector3;
+      mouthACenter: THREE.Vector3;
+      mouthBCenter: THREE.Vector3;
+      gluing: Vec3;
+      rOut: number;
+      visualHalfLen: number;
+    };
+
+interface InSphereAvatarPose {
+  isBag: boolean;
+  isRP3: boolean;
+  spId: string;
+  pos: THREE.Vector3;
+  R: THREE.Vector3;
+  U: THREE.Vector3;
+  B: THREE.Vector3;
+  scale: number;
+}
+
+function findPairedPartnerId(id: string): string | null {
+  if (id.endsWith(':A')) return `${id.slice(0, -2)}:B`;
+  if (id.endsWith(':B')) return `${id.slice(0, -2)}:A`;
+  if (id.startsWith('qt:')) {
+    const parts = id.split(':');
+    const tag = parts[1];
+    const side = Number(parts[2]);
+    if (tag === 'S') return `qt:N:${(side + 1) % 4}`;
+    if (tag === 'N') return `qt:S:${(side + 3) % 4}`;
+  }
+  return null;
+}
+
 function rollZVec(v: THREE.Vector3, a: number): void {
   const c = Math.cos(a);
   const s = Math.sin(a);
@@ -325,6 +367,17 @@ export class LocalSurgeryRenderer {
   private rp3ThroatCache: ThroatSceneCache | null = null;
   private whThroatCache: ThroatSceneCache | null = null;
   private smoothCamDist = 4.3;
+
+  // Third-person camera-crossing lag state (keeps camera on entry side until the CAMERA crosses!)
+  private camLag: CamLagState | null = null;
+  private prevCrossings = 0;
+  private prevSheet: Sheet3 = 0;
+  private prevKind: AnomalyKind | null = null;
+  private prevChartKind: 'exterior' | 'throat' = 'exterior';
+  private prevThroatId = '';
+  private prevThroatEll = 0;
+  private prevThroatU = new THREE.Vector3(0, 0, 1);
+  private prevAvatarPos = new THREE.Vector3();
 
   // Caching signatures so we rebuild scenes / CubeMaps ONLY when needed
   private sceneSig = '';
@@ -1634,153 +1687,395 @@ export class LocalSurgeryRenderer {
     this.mainCam.far = 175;
     this.mainCam.updateProjectionMatrix();
 
-    // ── CASE 1: Inside a Spherical Interior (Bag of Gold 3D Rotunda OR Curved Throat Tunnel) ──
-    if (basis.inThroat && state.chart.kind === 'throat') {
-      const anomalyId = state.chart.anomalyId;
-      const isBag = anomalyId.includes('bag');
+    // Ensure scene geometry & per-sheet CubeMaps exist before handling any chart or lag transition
+    this.ensureSceneBuilt(world);
+    this.syncMarkers(state.markers);
+    this.ensureCubeMaps(world, lookId, state.markers.length);
 
-      if (isBag) {
-        // Ensure exterior park & per-sheet Bag outer cubemap are up to date so the 360° open exit horizon shows the real park!
-        this.ensureSceneBuilt(world);
-        this.syncMarkers(state.markers);
-        this.ensureCubeMaps(world, lookId, state.markers.length);
-
-        const bagSc = this.ensureBagScene(world);
-        const co = kind === 'arboretum' ? world.arbBag.coeffs : world.bag.coeffs;
-        const spBag = this.spherePortals.find((sp) => sp.mode === 2);
-        const sheetIdx = spBag ? Math.min(currentSheet, spBag.outerRTs.length - 1) : 0;
-        const u = basis.u;
-        // Exact 1:1 smooth proper radial coordinate (0 at center astrolabe -> bagExitRadius at golden exit ring — ZERO clamping!)
-        const frac = Math.max(0, Math.min(1, basis.ell / Math.max(1e-4, co.lTotal)));
-        const r3d = frac * this.bagExitRadius;
-        const avatarPos = new THREE.Vector3(u[0] * r3d, u[1] * r3d, u[2] * r3d);
-
-        const toVec = (vEll: number, vPerp: Vec3) =>
-          new THREE.Vector3(
-            vEll * u[0] + vPerp[0],
-            vEll * u[1] + vPerp[1],
-            vEll * u[2] + vPerp[2],
-          ).normalize();
-
-        const R = toVec(basis.thRightEll, basis.thRightPerp);
-        const U = toVec(basis.thUpEll, basis.thUpPerp);
-        const F = toVec(basis.thFwdEll, basis.thFwdPerp);
-        const B = F.clone().negate();
-
-        let camPos = avatarPos;
-        if (thirdPerson && this.bagAvatar) {
-          const tf = state.chart.frame;
-          const avR = toVec(tf.right.vEll, tf.right.vPerp);
-          const avU = toVec(tf.up.vEll, tf.up.vPerp);
-          const avB = toVec(tf.back.vEll, tf.back.vPerp);
-          this.placeAvatar(this.bagAvatar, avatarPos, avR, avU, avB, 1.0);
-          this.bagAvatar.group.visible = true;
-
-          const desired = avatarPos.clone()
-            .addScaledVector(F, -Math.min(camDist, 4.2))
-            .addScaledVector(avU, 0.52);
-          desired.y = Math.max(-1.32, desired.y);
-          const maxCamR = this.bagExitRadius - 0.14;
-          if (desired.length() > maxCamR) {
-            desired.multiplyScalar(maxCamR / desired.length());
-          }
-          camPos = desired;
-          // Hide avatar only when right against the outer exit threshold where camera has < 1.2m clearance
-          this.bagAvatar.group.visible = camPos.distanceTo(avatarPos) > 1.2;
-          // Gentle 8.5° downward tilt so the full figurine + compass rose sit above the bottom toolbar
-          const ct = Math.cos(0.15);
-          const st = Math.sin(0.15);
-          const u0 = U.clone();
-          const b0 = B.clone();
-          B.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
-          U.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
-        } else if (this.bagAvatar) {
-          this.bagAvatar.group.visible = false;
+    // Helper: update flat portal sheet routing for a given camera sheet
+    const updateFlatPortalRouting = (viewSheet: Sheet3) => {
+      for (const fp of this.flatPortals) {
+        if (fp.id === 'arb:ring' || fp.id === 'twin:A') {
+          fp.targetSheet = applyTwinHoopMonodromy(viewSheet, 'A');
+          fp.active = fp.targetSheet !== viewSheet;
+        } else if (fp.id === 'arb:twin' || fp.id === 'twin:B') {
+          fp.targetSheet = applyTwinHoopMonodromy(viewSheet, 'B');
+          fp.active = fp.targetSheet !== viewSheet;
+        } else if (fp.id === 'ring:main' || fp.id === 'pillar:branch') {
+          fp.targetSheet = viewSheet === 0 ? 1 : 0;
+          fp.active = true;
+        } else if (fp.id === 'saddle:north') {
+          fp.targetSheet = 1;
+          fp.active = viewSheet === 0;
+        } else if (fp.id === 'saddle:wedge:E' || fp.id === 'saddle:wedge:W') {
+          fp.targetSheet = 0;
+          fp.active = viewSheet === 1;
+        } else if (fp.id.startsWith('arb:mirror') || fp.id.startsWith('arb:scale') || fp.id.startsWith('fm') || fp.id.startsWith('sp')) {
+          fp.targetSheet = viewSheet;
+          fp.active = true;
         }
+        fp.mesh.visible = fp.active;
+        fp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
+      }
+      for (const sp of this.spherePortals) {
+        if (kind === 'wormhole') {
+          sp.mat.uniforms.uCritRatio.value = world.wormhole.coeffs.rMin / world.wormhole.coeffs.rOut;
+          const g = world.wormhole.gluingSign;
+          sp.gluing = [...g];
+          sp.mat.uniforms.uGluing.value.set(g[0], g[1], g[2]);
+        } else if (kind === 'rp3') {
+          sp.mat.uniforms.uCritRatio.value = world.rp3.coeffs.rMin / world.rp3.coeffs.rOut;
+        } else if (kind === 'bag') {
+          sp.mat.uniforms.uCritRatio.value = world.bag.coeffs.rNeck / world.bag.coeffs.rOut;
+        }
+        sp.mat.uniforms.uShowCritRing.value = showCritRing ? 1.0 : 0.0;
+        if (sp.mode !== 2 && sp.mat.uniforms.uUseLive) {
+          sp.mat.uniforms.uUseLive.value = 0.0;
+        }
+      }
+    };
 
-        if (this.bagExitSkyMat && spBag) {
-          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[sheetIdx].texture;
-          this.bagExitSkyMat.uniforms.uCamPos.value.copy(camPos);
+    // Helper: render exterior scene + flat portals + live Bag/Throat spheres from a given camera pose & sheet
+    const renderExteriorFrame = (opts: {
+      camPos: THREE.Vector3;
+      camR: THREE.Vector3;
+      camU: THREE.Vector3;
+      camB: THREE.Vector3;
+      camSheet: Sheet3;
+      avatarSheet: Sheet3;
+      avatarPosForStraddle: THREE.Vector3 | null;
+      showAvatarOnMain: boolean;
+      showAvatarInPortalId: string | null;
+      keepPortalVisibleId: string | null;
+      inSphereAvatar: InSphereAvatarPose | null;
+    }) => {
+      const {
+        camPos,
+        camR,
+        camU,
+        camB,
+        camSheet,
+        avatarSheet,
+        avatarPosForStraddle,
+        showAvatarOnMain,
+        showAvatarInPortalId,
+        keepPortalVisibleId,
+        inSphereAvatar,
+      } = opts;
+      const camFwd = camB.clone().negate();
+
+      updateFlatPortalRouting(camSheet);
+
+      // Tighten near plane right before crossing any spherical portal surface so the front cap never clips!
+      let minSphereClearance = Infinity;
+      for (const sp of this.spherePortals) {
+        const clear = camPos.distanceTo(sp.center) - sp.radius;
+        if (clear < minSphereClearance) minSphereClearance = clear;
+      }
+      if (minSphereClearance < 0.55) {
+        this.mainCam.near = Math.max(0.008, Math.min(0.06, minSphereClearance * 0.35));
+        this.mainCam.updateProjectionMatrix();
+      }
+
+      const isMainMirrored = setCameraFromBasis(this.mainCam, camPos, camR, camU, camB);
+
+      for (const sp of this.spherePortals) {
+        sp.mat.uniforms.uCamPos.value.copy(camPos);
+        if (sp.mode === 2) {
+          sp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
+        }
+      }
+
+      _projScreen.multiplyMatrices(this.mainCam.projectionMatrix, this.mainCam.matrixWorldInverse);
+      _frustum.setFromProjectionMatrix(_projScreen);
+
+      const spBag = this.spherePortals.find((sp) => sp.mode === 2);
+      const renderBagForView = (
+        viewPos: THREE.Vector3,
+        viewR: THREE.Vector3,
+        viewU: THREE.Vector3,
+        viewB: THREE.Vector3,
+        vpW: number,
+        vpH: number,
+        sheet: Sheet3,
+        allowBagAvatar: boolean,
+      ) => {
+        if (!spBag) return;
+        const bagSc = this.ensureBagScene(world);
+        if (this.bagAvatar) {
+          if (allowBagAvatar && inSphereAvatar && inSphereAvatar.isBag) {
+            this.placeAvatar(this.bagAvatar, inSphereAvatar.pos, inSphereAvatar.R, inSphereAvatar.U, inSphereAvatar.B, inSphereAvatar.scale);
+            this.bagAvatar.group.visible = true;
+          } else {
+            this.bagAvatar.group.visible = false;
+          }
+        }
+        const dirA = _v0.subVectors(viewPos, spBag.center);
+        const d = dirA.length();
+        if (d > 1e-4) dirA.multiplyScalar(1 / d);
+        else dirA.set(0, 0, 1);
+        const approachOffset = Math.max(0, d - spBag.radius);
+        const bagCamPos = dirA.clone().multiplyScalar(this.bagExitRadius + approachOffset);
+
+        if (this.bagExitSkyMat) {
+          const idx = Math.min(sheet, spBag.outerRTs.length - 1);
+          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[idx].texture;
+          this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
           this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
         }
 
-        const isMirrored = setCameraFromBasis(this.mainCam, camPos, R, U, B);
-        this.renderSceneWithOptionalMirrorFlip(bagSc, this.mainCam, isMirrored);
-        return;
-      }
+        this.portalCam.fov = fov;
+        this.portalCam.aspect = aspect;
+        this.portalCam.near = 0.05;
+        this.portalCam.far = 175;
+        this.portalCam.updateProjectionMatrix();
+        setCameraFromBasis(this.portalCam, bagCamPos, viewR, viewU, viewB);
 
-      // Wormhole or RP^3 spacious 7.2 m 3D "Space Between" gallery with LIVE 3D entry & exit portals!
-      this.ensureSceneBuilt(world);
-      this.syncMarkers(state.markers);
-      this.ensureCubeMaps(world, lookId, state.markers.length);
-
-      const isRP3Throat = anomalyId.includes('rp3');
-      const isArbThroat = anomalyId.startsWith('arb');
-      const cache = this.ensureThroatCache(world, isRP3Throat, isArbThroat);
-      const coTh: ThroatProfileCoeffs = isRP3Throat
-        ? (isArbThroat ? world.arbRp3.coeffs : world.rp3.coeffs)
-        : (isArbThroat ? world.arbWormhole.coeffs : world.wormhole.coeffs);
-      const Lvis = cache.visualHalfLen;
-
-      // Resolve exact Mouth A (ell = -L) & Mouth B (ell = +L) centers + diagonal gluing G
-      const mouthACenter = isRP3Throat
-        ? (isArbThroat ? world.arboretum.rp3Center : world.rp3.config.center)
-        : (isArbThroat ? world.arboretum.wormholeA : world.wormhole.config.mouthACenter);
-      const mouthBCenter = isRP3Throat
-        ? mouthACenter
-        : (isArbThroat ? world.arboretum.wormholeB : world.wormhole.config.mouthBCenter);
-      const gDiag: Vec3 = isRP3Throat
-        ? [-1, -1, -1]
-        : (isArbThroat ? world.arbWormhole.gluingSign : world.wormhole.gluingSign);
-
-      const u = _v2.set(basis.u[0], basis.u[1], basis.u[2]).normalize().clone();
-      const refUp = Math.abs(u.y) < 0.92 ? _v3.set(0, 1, 0) : _v3.set(0, 0, 1);
-      const eUp = refUp.clone().addScaledVector(u, -refUp.dot(u)).normalize();
-      const eRight = _v4.crossVectors(eUp, u).normalize().clone();
-
-      const mapDir = (vEll: number, vPerp: Vec3) => {
-        const vp = _v0.set(vPerp[0], vPerp[1], vPerp[2]);
-        return new THREE.Vector3(vp.dot(eRight), vp.dot(eUp), -vEll).normalize();
+        this.renderer.setRenderTarget(this.bagPortalRT);
+        this.renderer.clear();
+        this.renderer.render(bagSc, this.portalCam);
+        spBag.mat.uniforms.uBagTex.value = this.bagPortalRT.texture;
+        spBag.mat.uniforms.uViewport.value.set(vpW, vpH);
       };
 
-      const zAvatar = -(basis.ell / Math.max(1e-4, coTh.halfLength)) * Lvis;
-      const avatarPosTh = new THREE.Vector3(0, 0, zAvatar);
-
-      const R = mapDir(basis.thRightEll, basis.thRightPerp);
-      const U = mapDir(basis.thUpEll, basis.thUpPerp);
-      const F = mapDir(basis.thFwdEll, basis.thFwdPerp);
-      const B = F.clone().negate();
-
-      // Continuous third-person avatar inside the 7.2 m Space-Between gallery (no teleport snap to first-person!)
-      let camPosTh = avatarPosTh.clone();
-      if (thirdPerson) {
-        const tf = state.chart.frame;
-        const avR = mapDir(tf.right.vEll, tf.right.vPerp);
-        const avU = mapDir(tf.up.vEll, tf.up.vPerp);
-        const avB = mapDir(tf.back.vEll, tf.back.vPerp);
-        // Smoothly scale avatar with the constricting waist so it visually compresses & expands!
-        const rHere = Math.max(0.50, evalThroatRadius(coTh, basis.ell).r);
-        const avScale = Math.min(0.92, Math.max(0.32, (rHere - 0.08) / 1.56));
-        this.placeAvatar(cache.avatar, avatarPosTh, avR, avU, avB, avScale);
-        cache.avatar.group.visible = true;
-
-        const targetTrail = Math.min(camDist, 1.85);
-        this.smoothCamDist += (targetTrail - this.smoothCamDist) * 0.22;
-        const desired = avatarPosTh.clone()
-          .addScaledVector(F, -this.smoothCamDist)
-          .addScaledVector(avU, 0.20 * avScale);
-        const ellCam = Math.max(-coTh.halfLength, Math.min(coTh.halfLength, (-desired.z / Lvis) * coTh.halfLength));
-        const rLim = Math.max(0.35, evalThroatRadius(coTh, ellCam).r - 0.14);
-        const radXY = Math.hypot(desired.x, desired.y);
-        if (radXY > rLim) {
-          desired.x *= rLim / radXY;
-          desired.y *= rLim / radXY;
+      const visiblePortals: Array<{ fp: FlatPortalSpec; dist: number; signed: number; sideSign: 1 | -1 }> = [];
+      for (const fp of this.flatPortals) {
+        if (!fp.active) continue;
+        const dist = camPos.distanceTo(fp.center);
+        if (dist > 54) continue;
+        const signed = _v0.subVectors(camPos, fp.center).dot(fp.normal);
+        if (!fp.twoSided && signed <= 0.0005) {
+          fp.mesh.visible = false;
+          continue;
         }
-        camPosTh = desired;
-        cache.avatar.group.visible = camPosTh.distanceTo(avatarPosTh) > 0.65;
-      } else {
-        cache.avatar.group.visible = false;
+
+        // Only hide a straddled portal when NOT purposefully watching the avatar through it!
+        if (thirdPerson && avatarPosForStraddle && fp.id !== keepPortalVisibleId) {
+          const avSigned = _v1.subVectors(avatarPosForStraddle, fp.center).dot(fp.normal);
+          if (signed * avSigned < 0) {
+            const denom = signed - avSigned;
+            if (Math.abs(denom) > 1e-5) {
+              const hitT = signed / denom;
+              const hitPt = _v2.lerpVectors(camPos, avatarPosForStraddle, hitT);
+              if (hitPt.distanceTo(fp.center) < fp.radius + 0.45) {
+                fp.mesh.visible = false;
+                continue;
+              }
+            }
+          }
+        }
+
+        const sideSign: 1 | -1 = signed > 1e-5
+          ? 1
+          : signed < -1e-5
+            ? -1
+            : (camFwd.dot(fp.normal) <= 0 ? 1 : -1);
+
+        const absSigned = Math.abs(signed);
+        if (fp.geomKind === 'sleeve') {
+          const closeT = Math.max(0, Math.min(1, (0.65 - absSigned) / 0.55));
+          const sleeveDepth = 0.002 + closeT * 0.28;
+          fp.mesh.position.copy(fp.center);
+          fp.mesh.scale.set(1, 1, sideSign * sleeveDepth);
+        } else {
+          const pushBack = absSigned < 0.35 ? Math.max(0, 0.24 - absSigned) : 0;
+          fp.mesh.position.copy(fp.center).addScaledVector(fp.normal, -sideSign * pushBack);
+          fp.mesh.scale.set(1, 1, 1);
+        }
+
+        const rimFade = Math.max(0, Math.min(1, (absSigned - 0.18) / 0.72));
+        fp.mat.uniforms.uRimStrength.value = fp.baseRimStrength * rimFade;
+
+        _sphere.set(fp.center, fp.radius + 0.45);
+        if (!_frustum.intersectsSphere(_sphere)) {
+          fp.mesh.visible = false;
+          continue;
+        }
+        visiblePortals.push({ fp, dist, signed, sideSign });
       }
+      visiblePortals.sort((a, b) => a.dist - b.dist);
+
+      // Pass 1: Render each visible flat portal into its own reusable WebGLRenderTarget
+      const maxPortals = Math.min(visiblePortals.length, this.portalRTs.length);
+      for (let i = 0; i < maxPortals; i++) {
+        const { fp, signed, sideSign } = visiblePortals[i];
+        const rt = this.portalRTs[i];
+        const virt = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
+
+        if (spBag && virt.pos.distanceTo(spBag.center) < 34) {
+          renderBagForView(virt.pos, virt.R, virt.U, virt.B, rt.width, rt.height, fp.targetSheet, false);
+        }
+
+        this.portalCam.fov = fov;
+        this.portalCam.aspect = aspect;
+        this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
+        this.portalCam.far = 175;
+        this.portalCam.updateProjectionMatrix();
+        setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
+        applyObliqueNearPlane(this.portalCam, virt.exitPoint, virt.exitNormal);
+
+        for (const other of this.flatPortals) other.mesh.visible = false;
+        const showAvHere = thirdPerson && (
+          fp.id === showAvatarInPortalId ||
+          (showAvatarInPortalId === null && fp.targetSheet === avatarSheet && !inSphereAvatar)
+        );
+        this.extAvatar.group.visible = showAvHere;
+        this.applyLookAndSheet(lookId, fp.targetSheet);
+        this.skyMesh.position.copy(virt.pos);
+        for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(virt.pos);
+
+        this.renderer.setRenderTarget(rt);
+        this.renderer.clear();
+        this.renderer.render(this.extScene, this.portalCam);
+
+        fp.mat.uniforms.uPortalTex.value = rt.texture;
+      }
+
+      // Live entry-matched Bag of Gold portal pass for mainCam
+      if (spBag) {
+        _sphere.set(spBag.center, spBag.radius + 0.25);
+        if (_frustum.intersectsSphere(_sphere)) {
+          renderBagForView(camPos, camR, camU, camB, this.lastViewportW, this.lastViewportH, camSheet, true);
+        }
+      }
+
+      // Live 3D "Space Between" throat portal pass for visible RP^3 & Mirror Wormhole spheres in main view!
+      let throatSlot = 0;
+      for (const sp of this.spherePortals) {
+        if (sp.mode === 2) continue;
+        if (throatSlot >= this.sphereThroatRTs.length) break;
+        const distSp = camPos.distanceTo(sp.center);
+        if (distSp > 26) continue;
+        _sphere.set(sp.center, sp.radius + 0.35);
+        if (!_frustum.intersectsSphere(_sphere)) continue;
+
+        const isRP3Sp = sp.mode === 1;
+        const isArbSp = kind === 'arboretum';
+        const cache = this.ensureThroatCache(world, isRP3Sp, isArbSp);
+        const Lvis = cache.visualHalfLen;
+        const targetThroatRT = this.sphereThroatRTs[throatSlot++];
+
+        const u = _v0.subVectors(camPos, sp.center);
+        const dC = u.length();
+        if (dC > 1e-4) u.multiplyScalar(1 / dC);
+        else u.set(0, 0, 1);
+        const uDir = u.clone();
+        const refUp = Math.abs(uDir.y) < 0.92 ? _v1.set(0, 1, 0) : _v1.set(0, 0, 1);
+        const eUp = refUp.clone().addScaledVector(uDir, -refUp.dot(uDir)).normalize();
+        const eRight = _v2.crossVectors(eUp, uDir).normalize().clone();
+
+        const dOut = Math.max(0.005, dC - sp.radius);
+        const thCamPos = new THREE.Vector3(0, 0, Lvis + dOut);
+        const toThroat = (v: THREE.Vector3) => new THREE.Vector3(v.dot(eRight), v.dot(eUp), v.dot(uDir)).normalize();
+        const thR = toThroat(camR);
+        const thU = toThroat(camU);
+        const thB = toThroat(camB);
+
+        const [gx, gy, gz] = sp.gluing;
+        const nB = new THREE.Vector3(gx * uDir.x, gy * uDir.y, gz * uDir.z).normalize();
+        const toExitExt = (v: THREE.Vector3) => {
+          const perpX = v.x * eRight.x + v.y * eUp.x;
+          const perpY = v.x * eRight.y + v.y * eUp.y;
+          const perpZ = v.x * eRight.z + v.y * eUp.z;
+          return new THREE.Vector3(
+            -v.z * nB.x + gx * perpX,
+            -v.z * nB.y + gy * perpY,
+            -v.z * nB.z + gz * perpZ,
+          ).normalize();
+        };
+        const dExit = 2 * Lvis + dOut;
+        const farPos = sp.innerCapturePos.clone().addScaledVector(nB, sp.radius - dExit);
+        const exitPt = sp.innerCapturePos.clone().addScaledVector(nB, sp.radius);
+        const farR = toExitExt(thR);
+        const farU = toExitExt(thU);
+        const farB = toExitExt(thB);
+
+        this.portalCam.fov = fov;
+        this.portalCam.aspect = aspect;
+        this.portalCam.near = 0.05;
+        this.portalCam.far = 175;
+        this.portalCam.updateProjectionMatrix();
+        const isFarMirrored = setCameraFromBasis(this.portalCam, farPos, farR, farU, farB);
+        applyObliqueNearPlane(this.portalCam, exitPt, nB);
+
+        this.portalGroup.visible = false;
+        this.extAvatar.group.visible = false;
+        this.applyLookAndSheet(lookId, camSheet);
+        this.skyMesh.position.copy(farPos);
+
+        this.renderer.setRenderTarget(this.throatFarRT);
+        this.renderer.clear();
+        this.renderer.render(this.extScene, this.portalCam);
+        this.portalGroup.visible = true;
+
+        // If avatar just stepped INTO this sphere while camera is still outside, show avatar walking into the gallery!
+        if (inSphereAvatar && !inSphereAvatar.isBag && inSphereAvatar.spId === sp.id) {
+          this.placeAvatar(cache.avatar, inSphereAvatar.pos, inSphereAvatar.R, inSphereAvatar.U, inSphereAvatar.B, inSphereAvatar.scale);
+          cache.avatar.group.visible = true;
+        } else {
+          cache.avatar.group.visible = false;
+        }
+        cache.nearCapMesh.visible = false;
+        cache.farCapMesh.visible = true;
+        cache.farCapMesh.scale.set(1, 1, 0.04);
+
+        this.portalCam.fov = fov;
+        this.portalCam.aspect = aspect;
+        this.portalCam.near = Math.max(0.02, Math.min(0.08, dOut * 0.4));
+        this.portalCam.far = 175;
+        this.portalCam.updateProjectionMatrix();
+        const isThMirrored = setCameraFromBasis(this.portalCam, thCamPos, thR, thU, thB);
+
+        cache.farCapMat.uniforms.uPortalTex.value = this.throatFarRT.texture;
+        cache.farCapMat.uniforms.uViewport.value.set(targetThroatRT.width, targetThroatRT.height);
+        cache.farCapMat.uniforms.uFlipX.value = isFarMirrored !== isThMirrored ? 1.0 : 0.0;
+        cache.farCapMat.uniforms.uDistort.value = 0.14 * (1 - sp.mat.uniforms.uCritRatio.value);
+        cache.farCapMat.uniforms.uRimStrength.value = 0.24;
+
+        this.renderer.setRenderTarget(targetThroatRT);
+        this.renderer.clear();
+        this.renderer.render(cache.scene, this.portalCam);
+
+        sp.mat.uniforms.uLiveTex.value = targetThroatRT.texture;
+        sp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
+        sp.mat.uniforms.uUseLive.value = 1.0;
+        sp.mat.uniforms.uFlipX.value = 0.0;
+      }
+
+      // Restore visible flat portals, avatar & main sheet/lighting
+      for (const fp of this.flatPortals) fp.mesh.visible = false;
+      for (let i = 0; i < maxPortals; i++) visiblePortals[i].fp.mesh.visible = true;
+      this.extAvatar.group.visible = showAvatarOnMain;
+
+      this.applyLookAndSheet(lookId, camSheet);
+      this.skyMesh.position.copy(camPos);
+      for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(camPos);
+
+      this.renderSceneWithOptionalMirrorFlip(this.extScene, this.mainCam, isMainMirrored);
+    };
+
+    // Helper: render inside the 7.2 m Space-Between throat gallery with live 3D exit & entry portals
+    const renderThroatFrame = (opts: {
+      cache: ThroatSceneCache;
+      coTh: ThroatProfileCoeffs;
+      mouthACenter: Vec3;
+      mouthBCenter: Vec3;
+      gDiag: Vec3;
+      u: THREE.Vector3;
+      eRight: THREE.Vector3;
+      eUp: THREE.Vector3;
+      camPosTh: THREE.Vector3;
+      R: THREE.Vector3;
+      U: THREE.Vector3;
+      B: THREE.Vector3;
+      showExtAvatarAtFar: boolean;
+      showExtAvatarAtNear: boolean;
+    }) => {
+      const {
+        cache, coTh, mouthACenter, mouthBCenter, gDiag, u, eRight, eUp,
+        camPosTh, R, U, B, showExtAvatarAtFar, showExtAvatarAtNear,
+      } = opts;
+      const Lvis = cache.visualHalfLen;
 
       const isThroatMirrored = setCameraFromBasis(this.mainCam, camPosTh, R, U, B);
       const nearDistToCap = Math.min(Math.abs(camPosTh.z + Lvis), Math.abs(camPosTh.z - Lvis));
@@ -1789,12 +2084,12 @@ export class LocalSurgeryRenderer {
         this.mainCam.updateProjectionMatrix();
       }
 
-      // Helper to render live exterior view out Mouth B (z = -Lvis) or Mouth A (z = +Lvis)
-      const renderThroatEndPortal = (
+      const renderEndPortal = (
         isFarEnd: boolean,
         targetRT: THREE.WebGLRenderTarget,
         capMat: THREE.ShaderMaterial,
         capMesh: THREE.Mesh,
+        showExtAv: boolean,
       ) => {
         const zCap = isFarEnd ? -Lvis : Lvis;
         const signed = isFarEnd ? (camPosTh.z - zCap) : (zCap - camPosTh.z);
@@ -1803,7 +2098,6 @@ export class LocalSurgeryRenderer {
           return;
         }
         capMesh.visible = true;
-        // Anti-clip sleeve depth pushes away cleanly as camera approaches exit cap!
         const closeT = Math.max(0, Math.min(1, (0.75 - signed) / 0.65));
         const sleeveDepth = 0.004 + closeT * 0.34;
         capMesh.scale.set(1, 1, (isFarEnd ? 1 : -1) * sleeveDepth);
@@ -1852,7 +2146,7 @@ export class LocalSurgeryRenderer {
         const prevPortalVis = this.portalGroup.visible;
         const prevAvatarVis = this.extAvatar.group.visible;
         this.portalGroup.visible = false;
-        this.extAvatar.group.visible = false;
+        this.extAvatar.group.visible = showExtAv;
         this.applyLookAndSheet(lookId, currentSheet);
         this.skyMesh.position.copy(extPos);
 
@@ -1863,7 +2157,6 @@ export class LocalSurgeryRenderer {
         this.portalGroup.visible = prevPortalVis;
         this.extAvatar.group.visible = prevAvatarVis;
 
-        // Gentle radial curvature distortion when back in the throat, smoothly vanishing to 0.000 at exit!
         const distFrac = Math.max(0, Math.min(1, (signed - 0.35) / Math.max(1.0, Lvis)));
         capMat.uniforms.uPortalTex.value = targetRT.texture;
         capMat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
@@ -1872,79 +2165,569 @@ export class LocalSurgeryRenderer {
         capMat.uniforms.uRimStrength.value = Math.max(0, Math.min(1, (signed - 0.18) / 0.85)) * 0.26;
       };
 
-      renderThroatEndPortal(true, this.throatFarRT, cache.farCapMat, cache.farCapMesh);
-      renderThroatEndPortal(false, this.throatNearRT, cache.nearCapMat, cache.nearCapMesh);
-
+      renderEndPortal(true, this.throatFarRT, cache.farCapMat, cache.farCapMesh, showExtAvatarAtFar);
+      renderEndPortal(false, this.throatNearRT, cache.nearCapMat, cache.nearCapMesh, showExtAvatarAtNear);
       this.renderSceneWithOptionalMirrorFlip(cache.scene, this.mainCam, isThroatMirrored);
+    };
+
+    // Track state transitions for Third-Person Camera-Crossing Lag (zero foreground floor jump!)
+    const curAvatarPos = new THREE.Vector3(basis.pos[0], basis.pos[1], basis.pos[2]);
+    if (!thirdPerson || kind !== this.prevKind) {
+      this.camLag = null;
+    } else if (this.prevChartKind === 'throat' && state.chart.kind === 'exterior') {
+      // Avatar just exited a spherical portal back into exterior R^3 — keep camera inside throat/Bag until camera exits!
+      const isBagEx = this.prevThroatId.includes('bag');
+      const isRP3Ex = this.prevThroatId.includes('rp3');
+      const isArbEx = this.prevThroatId.startsWith('arb');
+      const exitedAtFarEnd = !isBagEx && this.prevThroatEll >= 0;
+      const mA = isBagEx
+        ? (isArbEx ? world.arboretum.bagCenter : world.bag.config.center)
+        : isRP3Ex
+          ? (isArbEx ? world.arboretum.rp3Center : world.rp3.config.center)
+          : (isArbEx ? world.arboretum.wormholeA : world.wormhole.config.mouthACenter);
+      const mB = isBagEx || isRP3Ex
+        ? mA
+        : (isArbEx ? world.arboretum.wormholeB : world.wormhole.config.mouthBCenter);
+      const gEx: Vec3 = isBagEx
+        ? [1, 1, 1]
+        : isRP3Ex
+          ? [-1, -1, -1]
+          : (isArbEx ? world.arbWormhole.gluingSign : world.wormhole.gluingSign);
+      const rOutEx = isBagEx
+        ? (isArbEx ? world.arbBag.coeffs.rOut : world.bag.coeffs.rOut)
+        : isRP3Ex
+          ? (isArbEx ? world.arbRp3.coeffs.rOut : world.rp3.coeffs.rOut)
+          : (isArbEx ? world.arbWormhole.coeffs.rOut : world.wormhole.coeffs.rOut);
+      const vHalf = isBagEx
+        ? this.bagExitRadius
+        : this.ensureThroatCache(world, isRP3Ex, isArbEx).visualHalfLen;
+      this.camLag = {
+        kind: 'sphere-exit',
+        anomalyId: this.prevThroatId,
+        isBag: isBagEx,
+        isRP3: isRP3Ex,
+        isArb: isArbEx,
+        exitedAtFarEnd,
+        u: this.prevThroatU.clone(),
+        mouthACenter: new THREE.Vector3(mA[0], mA[1], mA[2]),
+        mouthBCenter: new THREE.Vector3(mB[0], mB[1], mB[2]),
+        gluing: [...gEx],
+        rOut: rOutEx,
+        visualHalfLen: vHalf,
+      };
+    } else if (this.prevChartKind === 'exterior' && state.chart.kind === 'exterior') {
+      if (state.crossings > this.prevCrossings) {
+        updateFlatPortalRouting(this.prevSheet);
+        if (currentSheet !== this.prevSheet) {
+          // Crossed a flat sheet-switching portal (Ring I, S_3 Hoop IV, Twin Hoops, Pillar Branch, Saddle)
+          let bestFp: FlatPortalSpec | null = null;
+          let bestD = Infinity;
+          for (const fp of this.flatPortals) {
+            if (!fp.active || fp.targetSheet !== currentSheet) continue;
+            const d = curAvatarPos.distanceTo(fp.center);
+            if (d < bestD && d < fp.radius + 3.0) {
+              bestD = d;
+              bestFp = fp;
+            }
+          }
+          if (bestFp) {
+            this.camLag = { kind: 'sheet', portalId: bestFp.id, prevSheet: this.prevSheet };
+          }
+        } else {
+          // Crossed a same-sheet paired doorway (Mirror Doorway, Scale-Shift, Quarter-Turn)
+          let bestExit: FlatPortalSpec | null = null;
+          let bestD = Infinity;
+          for (const fp of this.flatPortals) {
+            if (!fp.active || !findPairedPartnerId(fp.id)) continue;
+            const d = curAvatarPos.distanceTo(fp.center);
+            if (d < bestD && d < fp.radius + 2.8) {
+              bestD = d;
+              bestExit = fp;
+            }
+          }
+          const partnerId = bestExit ? findPairedPartnerId(bestExit.id) : null;
+          if (bestExit && partnerId) {
+            this.camLag = { kind: 'paired', exitPortalId: bestExit.id, entryPortalId: partnerId };
+          }
+        }
+      } else if (curAvatarPos.distanceTo(this.prevAvatarPos) > 3.5) {
+        // Explicit jump / recenter
+        this.camLag = null;
+      }
+    } else if (state.chart.kind === 'throat') {
+      this.camLag = null;
+    }
+
+    const commitHistory = () => {
+      this.prevKind = kind;
+      this.prevCrossings = state.crossings;
+      this.prevSheet = currentSheet;
+      this.prevChartKind = state.chart.kind;
+      if (state.chart.kind === 'throat') {
+        this.prevThroatId = state.chart.anomalyId;
+        this.prevThroatEll = basis.ell;
+        this.prevThroatU.set(basis.u[0], basis.u[1], basis.u[2]).normalize();
+      } else {
+        this.prevAvatarPos.copy(curAvatarPos);
+      }
+    };
+
+    // ── CASE 1: Inside a Spherical Interior (Bag of Gold 3D Rotunda OR Curved Throat Tunnel) ──
+    if (basis.inThroat && state.chart.kind === 'throat') {
+      const anomalyId = state.chart.anomalyId;
+      const isBag = anomalyId.includes('bag');
+
+      if (isBag) {
+        const bagSc = this.ensureBagScene(world);
+        const co = kind === 'arboretum' ? world.arbBag.coeffs : world.bag.coeffs;
+        const spBag = this.spherePortals.find((sp) => sp.mode === 2);
+        const sheetIdx = spBag ? Math.min(currentSheet, spBag.outerRTs.length - 1) : 0;
+        const u = basis.u;
+        const frac = Math.max(0, Math.min(1, basis.ell / Math.max(1e-4, co.lTotal)));
+        const r3d = frac * this.bagExitRadius;
+        const avatarPos = new THREE.Vector3(u[0] * r3d, u[1] * r3d, u[2] * r3d);
+
+        const toVec = (vEll: number, vPerp: Vec3) =>
+          new THREE.Vector3(
+            vEll * u[0] + vPerp[0],
+            vEll * u[1] + vPerp[1],
+            vEll * u[2] + vPerp[2],
+          ).normalize();
+
+        const R = toVec(basis.thRightEll, basis.thRightPerp);
+        const U = toVec(basis.thUpEll, basis.thUpPerp);
+        const F = toVec(basis.thFwdEll, basis.thFwdPerp);
+        const B = F.clone().negate();
+
+        if (thirdPerson && this.bagAvatar && spBag) {
+          const tf = state.chart.frame;
+          const avR = toVec(tf.right.vEll, tf.right.vPerp);
+          const avU = toVec(tf.up.vEll, tf.up.vPerp);
+          const avB = toVec(tf.back.vEll, tf.back.vPerp);
+          const desired = avatarPos.clone()
+            .addScaledVector(F, -Math.min(camDist, 4.2))
+            .addScaledVector(avU, 0.52);
+
+          // Third-person entry lag: if camera is still OUTSIDE the golden sphere, keep rendering exterior floor smoothly!
+          if (desired.length() > this.bagExitRadius + 0.02) {
+            const dOut = desired.length() - this.bagExitRadius;
+            const dirC = desired.clone().normalize();
+            const extCamPos = spBag.center.clone().addScaledVector(dirC, spBag.radius + dOut);
+            const ct = Math.cos(0.15);
+            const st = Math.sin(0.15);
+            const u0 = U.clone();
+            const b0 = B.clone();
+            B.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
+            U.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
+            renderExteriorFrame({
+              camPos: extCamPos,
+              camR: R,
+              camU: U,
+              camB: B,
+              camSheet: currentSheet,
+              avatarSheet: currentSheet,
+              avatarPosForStraddle: null,
+              showAvatarOnMain: false,
+              showAvatarInPortalId: null,
+              keepPortalVisibleId: null,
+              inSphereAvatar: {
+                isBag: true,
+                isRP3: false,
+                spId: spBag.id,
+                pos: avatarPos,
+                R: avR,
+                U: avU,
+                B: avB,
+                scale: 1.0,
+              },
+            });
+            commitHistory();
+            return;
+          }
+
+          this.placeAvatar(this.bagAvatar, avatarPos, avR, avU, avB, 1.0);
+          desired.y = Math.max(-1.32, desired.y);
+          const maxCamR = this.bagExitRadius - 0.14;
+          if (desired.length() > maxCamR) desired.multiplyScalar(maxCamR / desired.length());
+          this.bagAvatar.group.visible = desired.distanceTo(avatarPos) > 1.0;
+          const ct = Math.cos(0.15);
+          const st = Math.sin(0.15);
+          const u0 = U.clone();
+          const b0 = B.clone();
+          B.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
+          U.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
+
+          if (this.bagExitSkyMat) {
+            this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[sheetIdx].texture;
+            this.bagExitSkyMat.uniforms.uCamPos.value.copy(desired);
+            this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
+          }
+          const isMirrored = setCameraFromBasis(this.mainCam, desired, R, U, B);
+          this.renderSceneWithOptionalMirrorFlip(bagSc, this.mainCam, isMirrored);
+          commitHistory();
+          return;
+        }
+
+        if (this.bagAvatar) this.bagAvatar.group.visible = false;
+        if (this.bagExitSkyMat && spBag) {
+          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[sheetIdx].texture;
+          this.bagExitSkyMat.uniforms.uCamPos.value.copy(avatarPos);
+          this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
+        }
+        const isMirrored = setCameraFromBasis(this.mainCam, avatarPos, R, U, B);
+        this.renderSceneWithOptionalMirrorFlip(bagSc, this.mainCam, isMirrored);
+        commitHistory();
+        return;
+      }
+
+      // Wormhole or RP^3 spacious 7.2 m 3D "Space Between" gallery with LIVE 3D entry & exit portals!
+      const isRP3Throat = anomalyId.includes('rp3');
+      const isArbThroat = anomalyId.startsWith('arb');
+      const cache = this.ensureThroatCache(world, isRP3Throat, isArbThroat);
+      const coTh: ThroatProfileCoeffs = isRP3Throat
+        ? (isArbThroat ? world.arbRp3.coeffs : world.rp3.coeffs)
+        : (isArbThroat ? world.arbWormhole.coeffs : world.wormhole.coeffs);
+      const Lvis = cache.visualHalfLen;
+
+      const mouthACenter = isRP3Throat
+        ? (isArbThroat ? world.arboretum.rp3Center : world.rp3.config.center)
+        : (isArbThroat ? world.arboretum.wormholeA : world.wormhole.config.mouthACenter);
+      const mouthBCenter = isRP3Throat
+        ? mouthACenter
+        : (isArbThroat ? world.arboretum.wormholeB : world.wormhole.config.mouthBCenter);
+      const gDiag: Vec3 = isRP3Throat
+        ? [-1, -1, -1]
+        : (isArbThroat ? world.arbWormhole.gluingSign : world.wormhole.gluingSign);
+
+      const u = _v2.set(basis.u[0], basis.u[1], basis.u[2]).normalize().clone();
+      const refUp = Math.abs(u.y) < 0.92 ? _v3.set(0, 1, 0) : _v3.set(0, 0, 1);
+      const eUp = refUp.clone().addScaledVector(u, -refUp.dot(u)).normalize();
+      const eRight = _v4.crossVectors(eUp, u).normalize().clone();
+
+      const mapDir = (vEll: number, vPerp: Vec3) => {
+        const vp = _v0.set(vPerp[0], vPerp[1], vPerp[2]);
+        return new THREE.Vector3(vp.dot(eRight), vp.dot(eUp), -vEll).normalize();
+      };
+
+      const zAvatar = -(basis.ell / Math.max(1e-4, coTh.halfLength)) * Lvis;
+      const avatarPosTh = new THREE.Vector3(0, 0, zAvatar);
+
+      const R = mapDir(basis.thRightEll, basis.thRightPerp);
+      const U = mapDir(basis.thUpEll, basis.thUpPerp);
+      const F = mapDir(basis.thFwdEll, basis.thFwdPerp);
+      const B = F.clone().negate();
+
+      let camPosTh = avatarPosTh.clone();
+      if (thirdPerson) {
+        const tf = state.chart.frame;
+        const avR = mapDir(tf.right.vEll, tf.right.vPerp);
+        const avU = mapDir(tf.up.vEll, tf.up.vPerp);
+        const avB = mapDir(tf.back.vEll, tf.back.vPerp);
+        const rHere = Math.max(0.50, evalThroatRadius(coTh, basis.ell).r);
+        const avScale = Math.min(0.92, Math.max(0.32, (rHere - 0.08) / 1.56));
+
+        const targetTrail = Math.min(camDist, 1.85);
+        this.smoothCamDist += (targetTrail - this.smoothCamDist) * 0.22;
+        const desired = avatarPosTh.clone()
+          .addScaledVector(F, -this.smoothCamDist)
+          .addScaledVector(avU, 0.20 * avScale);
+
+        // Third-person entry lag: while camera is still OUTSIDE Mouth A (+Lvis) or Mouth B (-Lvis),
+        // keep rendering the real exterior floor seamlessly while watching your avatar walk INTO the sphere!
+        if (desired.z > Lvis + 0.015 || desired.z < -Lvis - 0.015) {
+          const atFarEntry = desired.z < -Lvis - 0.015;
+          const dOut = atFarEntry ? (-Lvis - desired.z) : (desired.z - Lvis);
+          const cExt = atFarEntry ? mouthBCenter : mouthACenter;
+          const gx = atFarEntry ? gDiag[0] : 1;
+          const gy = atFarEntry ? gDiag[1] : 1;
+          const gz = atFarEntry ? gDiag[2] : 1;
+          const nOut = new THREE.Vector3(gx * u.x, gy * u.y, gz * u.z).normalize();
+          const mapToExt = (v: THREE.Vector3) => {
+            const px = v.x * eRight.x + v.y * eUp.x;
+            const py = v.x * eRight.y + v.y * eUp.y;
+            const pz = v.x * eRight.z + v.y * eUp.z;
+            const rs = atFarEntry ? -v.z : v.z;
+            return new THREE.Vector3(rs * nOut.x + gx * px, rs * nOut.y + gy * py, rs * nOut.z + gz * pz).normalize();
+          };
+          const px = desired.x * eRight.x + desired.y * eUp.x;
+          const py = desired.x * eRight.y + desired.y * eUp.y;
+          const pz = desired.x * eRight.z + desired.y * eUp.z;
+          const extCamPos = new THREE.Vector3(
+            cExt[0] + nOut.x * (coTh.rOut + dOut) + gx * px,
+            cExt[1] + nOut.y * (coTh.rOut + dOut) + gy * py,
+            cExt[2] + nOut.z * (coTh.rOut + dOut) + gz * pz,
+          );
+          const extCamR = mapToExt(R);
+          const extCamU = mapToExt(U);
+          const extCamB = mapToExt(B);
+          const spMatch = this.spherePortals.find((sp) =>
+            sp.mode === (isRP3Throat ? 1 : 0) &&
+            sp.center.distanceToSquared(new THREE.Vector3(cExt[0], cExt[1], cExt[2])) < 0.25,
+          );
+          // For Mouth B entry, mirror avatar position into Mouth B's local (+Lvis -> -Lvis) throat view
+          const avPosInView = atFarEntry
+            ? new THREE.Vector3(avatarPosTh.x, avatarPosTh.y, -avatarPosTh.z)
+            : avatarPosTh;
+          renderExteriorFrame({
+            camPos: extCamPos,
+            camR: extCamR,
+            camU: extCamU,
+            camB: extCamB,
+            camSheet: currentSheet,
+            avatarSheet: currentSheet,
+            avatarPosForStraddle: null,
+            showAvatarOnMain: false,
+            showAvatarInPortalId: null,
+            keepPortalVisibleId: null,
+            inSphereAvatar: spMatch
+              ? {
+                  isBag: false,
+                  isRP3: isRP3Throat,
+                  spId: spMatch.id,
+                  pos: avPosInView,
+                  R: avR,
+                  U: avU,
+                  B: avB,
+                  scale: avScale,
+                }
+              : null,
+          });
+          commitHistory();
+          return;
+        }
+
+        this.placeAvatar(cache.avatar, avatarPosTh, avR, avU, avB, avScale);
+        const ellCam = Math.max(-coTh.halfLength, Math.min(coTh.halfLength, (-desired.z / Lvis) * coTh.halfLength));
+        const rLim = Math.max(0.35, evalThroatRadius(coTh, ellCam).r - 0.14);
+        const radXY = Math.hypot(desired.x, desired.y);
+        if (radXY > rLim) {
+          desired.x *= rLim / radXY;
+          desired.y *= rLim / radXY;
+        }
+        camPosTh = desired;
+        cache.avatar.group.visible = camPosTh.distanceTo(avatarPosTh) > 0.65;
+      } else {
+        cache.avatar.group.visible = false;
+      }
+
+      renderThroatFrame({
+        cache,
+        coTh,
+        mouthACenter,
+        mouthBCenter,
+        gDiag,
+        u,
+        eRight,
+        eUp,
+        camPosTh,
+        R,
+        U,
+        B,
+        showExtAvatarAtFar: false,
+        showExtAvatarAtNear: false,
+      });
+      commitHistory();
       return;
     }
 
     // ── CASE 2: Exterior Flat R^3 + Live Flat Portal Cameras + Spherical Lensed Portals ──
-    this.ensureSceneBuilt(world);
-    this.syncMarkers(state.markers);
-
-    // Update dynamic sheet targets & live sphere parameters
-    for (const fp of this.flatPortals) {
-      if (fp.id === 'arb:ring' || fp.id === 'twin:A') {
-        fp.targetSheet = applyTwinHoopMonodromy(currentSheet, 'A');
-        fp.active = fp.targetSheet !== currentSheet;
-      } else if (fp.id === 'arb:twin' || fp.id === 'twin:B') {
-        fp.targetSheet = applyTwinHoopMonodromy(currentSheet, 'B');
-        fp.active = fp.targetSheet !== currentSheet;
-      } else if (fp.id === 'ring:main' || fp.id === 'pillar:branch') {
-        fp.targetSheet = currentSheet === 0 ? 1 : 0;
-        fp.active = true;
-      } else if (fp.id === 'saddle:north') {
-        fp.targetSheet = 1;
-        fp.active = currentSheet === 0;
-      } else if (fp.id === 'saddle:wedge:E' || fp.id === 'saddle:wedge:W') {
-        fp.targetSheet = 0;
-        fp.active = currentSheet === 1;
-      } else if (fp.id.startsWith('arb:mirror') || fp.id.startsWith('arb:scale') || fp.id.startsWith('fm') || fp.id.startsWith('sp')) {
-        fp.targetSheet = currentSheet;
-        fp.active = true;
-      }
-      fp.mesh.visible = fp.active;
-      fp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
-    }
-
-    for (const sp of this.spherePortals) {
-      if (kind === 'wormhole') {
-        sp.mat.uniforms.uCritRatio.value = world.wormhole.coeffs.rMin / world.wormhole.coeffs.rOut;
-        const g = world.wormhole.gluingSign;
-        sp.gluing = [...g];
-        sp.mat.uniforms.uGluing.value.set(g[0], g[1], g[2]);
-      } else if (kind === 'rp3') {
-        sp.mat.uniforms.uCritRatio.value = world.rp3.coeffs.rMin / world.rp3.coeffs.rOut;
-      } else if (kind === 'bag') {
-        sp.mat.uniforms.uCritRatio.value = world.bag.coeffs.rNeck / world.bag.coeffs.rOut;
-      }
-      sp.mat.uniforms.uShowCritRing.value = showCritRing ? 1.0 : 0.0;
-      if (sp.mode !== 2 && sp.mat.uniforms.uUseLive) {
-        sp.mat.uniforms.uUseLive.value = 0.0;
-      }
-    }
-
-    // Lazily capture per-sheet CubeMaps for any spherical portals if scene/look/markers changed
-    this.ensureCubeMaps(world, lookId, state.markers.length);
-
-    // Build main camera & third-person chiral avatar from world's exact orthonormal frame
-    const avatarPos = new THREE.Vector3(basis.pos[0], basis.pos[1], basis.pos[2]);
+    const avatarPos = curAvatarPos.clone();
     const camR = new THREE.Vector3(basis.extRight[0], basis.extRight[1], basis.extRight[2]);
     const camU = new THREE.Vector3(basis.extUp[0], basis.extUp[1], basis.extUp[2]);
     const camB = new THREE.Vector3(-basis.extFwd[0], -basis.extFwd[1], -basis.extFwd[2]);
     const camFwd = camB.clone().negate();
 
-    // Smooth continuous spatial banking across Quarter-Turn 90° doorways (4.2 m zone: ±45° exact match -> ZERO 1-frame snap!)
-    let qtBankAngle = 0;
+    const baseWalkerScale = kind === 'scale-portal' || kind === 'arboretum' ? state.walkerScale : 1.0;
+
+    // Place exterior chiral avatar at true walker pose
+    if (thirdPerson && state.chart.kind === 'exterior') {
+      const f = state.chart.frame;
+      const avR = new THREE.Vector3(f.right[0], f.right[1], f.right[2]);
+      const avU = new THREE.Vector3(f.up[0], f.up[1], f.up[2]);
+      const avB = new THREE.Vector3(f.back[0], f.back[1], f.back[2]);
+      this.placeAvatar(this.extAvatar, avatarPos, avR, avU, avB, baseWalkerScale);
+    }
+
+    // Check Third-Person SPHERE-EXIT lag (avatar just exited RP^3/Wormhole/Bag, camera still inside throat!)
+    if (thirdPerson && this.camLag && this.camLag.kind === 'sphere-exit') {
+      const lag = this.camLag;
+      const cExit = lag.exitedAtFarEnd ? lag.mouthBCenter : lag.mouthACenter;
+      const gx = lag.exitedAtFarEnd ? lag.gluing[0] : 1;
+      const gy = lag.exitedAtFarEnd ? lag.gluing[1] : 1;
+      const gz = lag.exitedAtFarEnd ? lag.gluing[2] : 1;
+      const nExit = new THREE.Vector3(gx * lag.u.x, gy * lag.u.y, gz * lag.u.z).normalize();
+      const dAvOut = _v0.subVectors(avatarPos, cExit).dot(nExit) - lag.rOut;
+      const trail = lag.isBag ? Math.min(camDist, 4.2) : Math.min(this.smoothCamDist, 1.85);
+      if (dAvOut >= -0.05 && dAvOut < trail - 0.02) {
+        const signed = trail - Math.max(0, dAvOut);
+        if (lag.isBag) {
+          const bagSc = this.ensureBagScene(world);
+          const spBag = this.spherePortals.find((sp) => sp.mode === 2);
+          const sheetIdx = spBag ? Math.min(currentSheet, spBag.outerRTs.length - 1) : 0;
+          if (this.bagAvatar) this.bagAvatar.group.visible = false;
+          const bagCamPos = nExit.clone()
+            .multiplyScalar(Math.max(0.2, this.bagExitRadius - signed))
+            .addScaledVector(camU, 0.52);
+          bagCamPos.y = Math.max(-1.32, bagCamPos.y);
+          const maxBagR = this.bagExitRadius - 0.14;
+          if (bagCamPos.length() > maxBagR) bagCamPos.multiplyScalar(maxBagR / bagCamPos.length());
+          const bagCamU = camU.clone();
+          const bagCamB = camB.clone();
+          const ct = Math.cos(0.15);
+          const st = Math.sin(0.15);
+          const u0 = bagCamU.clone();
+          const b0 = bagCamB.clone();
+          bagCamB.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
+          bagCamU.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
+          if (this.bagExitSkyMat && spBag) {
+            this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[sheetIdx].texture;
+            this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
+            this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
+          }
+          const isMirrored = setCameraFromBasis(this.mainCam, bagCamPos, camR, bagCamU, bagCamB);
+          this.renderSceneWithOptionalMirrorFlip(bagSc, this.mainCam, isMirrored);
+          commitHistory();
+          return;
+        }
+        const cache = this.ensureThroatCache(world, lag.isRP3, lag.isArb);
+        const coTh = lag.isRP3
+          ? (lag.isArb ? world.arbRp3.coeffs : world.rp3.coeffs)
+          : (lag.isArb ? world.arbWormhole.coeffs : world.wormhole.coeffs);
+        const Lvis = cache.visualHalfLen;
+        const refUp = Math.abs(lag.u.y) < 0.92 ? _v1.set(0, 1, 0) : _v1.set(0, 0, 1);
+        const eUp = refUp.clone().addScaledVector(lag.u, -refUp.dot(lag.u)).normalize();
+        const eRight = _v2.crossVectors(eUp, lag.u).normalize().clone();
+
+        // Inverse of mapExtVec: map exterior camera frame back into throat-local (eRight, eUp, -ell)
+        const extToThroat = (v: THREE.Vector3) => {
+          const rad = v.dot(nExit);
+          const tx = v.x - rad * nExit.x;
+          const ty = v.y - rad * nExit.y;
+          const tz = v.z - rad * nExit.z;
+          const unx = gx * tx;
+          const uny = gy * ty;
+          const unz = gz * tz;
+          const vx = unx * eRight.x + uny * eRight.y + unz * eRight.z;
+          const vy = unx * eUp.x + uny * eUp.y + unz * eUp.z;
+          const vz = lag.exitedAtFarEnd ? -rad : rad;
+          return new THREE.Vector3(vx, vy, vz).normalize();
+        };
+        const camPosTh = new THREE.Vector3(0, 0, lag.exitedAtFarEnd ? (-Lvis + signed) : (Lvis - signed));
+        cache.avatar.group.visible = false;
+        renderThroatFrame({
+          cache,
+          coTh,
+          mouthACenter: [lag.mouthACenter.x, lag.mouthACenter.y, lag.mouthACenter.z],
+          mouthBCenter: [lag.mouthBCenter.x, lag.mouthBCenter.y, lag.mouthBCenter.z],
+          gDiag: lag.gluing,
+          u: lag.u,
+          eRight,
+          eUp,
+          camPosTh,
+          R: extToThroat(camR),
+          U: extToThroat(camU),
+          B: extToThroat(camB),
+          showExtAvatarAtFar: lag.exitedAtFarEnd,
+          showExtAvatarAtNear: !lag.exitedAtFarEnd,
+        });
+        commitHistory();
+        return;
+      }
+      this.camLag = null;
+    }
+
+    // Check proximity to any curved throat sphere so third-person distance glides smoothly inward before entry!
+    let avSphereClearance = Infinity;
+    for (const sp of this.spherePortals) {
+      if (sp.mode === 2) continue;
+      const cl = avatarPos.distanceTo(sp.center) - sp.radius;
+      if (cl < avSphereClearance) avSphereClearance = cl;
+    }
+
+    let camPos = avatarPos.clone();
+    if (thirdPerson && state.chart.kind === 'exterior') {
+      const f = state.chart.frame;
+      const avU = new THREE.Vector3(f.up[0], f.up[1], f.up[2]);
+      const baseTarget = kind === 'quarter-turn' ? Math.min(camDist, 3.1) : camDist;
+      const sphereBlend = avSphereClearance < 2.6 ? quinticSmooth(avSphereClearance / 2.6) : 1.0;
+      const targetDist = 1.85 + (baseTarget - 1.85) * sphereBlend;
+      this.smoothCamDist += (targetDist - this.smoothCamDist) * 0.22;
+
+      const effDist = this.smoothCamDist * baseWalkerScale;
+      const upLift = (kind === 'rp3' ? 0.34 : 0.52) * baseWalkerScale * (0.4 + 0.6 * sphereBlend);
+      const desired = avatarPos.clone()
+        .addScaledVector(camFwd, -effDist)
+        .addScaledVector(avU, upLift);
+      camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
+      const tiltRad = (kind === 'rp3' ? 0.135 : 0.165) * (0.45 + 0.55 * sphereBlend);
+      if (tiltRad > 1e-4) {
+        const ct = Math.cos(tiltRad);
+        const st = Math.sin(tiltRad);
+        const u0 = camU.clone();
+        const b0 = camB.clone();
+        camB.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
+        camU.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
+        camFwd.copy(camB).negate();
+      }
+    }
+
+    // Resolve Third-Person FLAT-PORTAL camera lag (keeps foreground on entry side until camera itself crosses!)
+    let camSheet: Sheet3 = currentSheet;
+    let showAvatarOnMain = thirdPerson;
+    let showAvatarInPortalId: string | null = null;
+    let keepPortalVisibleId: string | null = null;
+
+    if (thirdPerson && this.camLag && this.camLag.kind === 'sheet') {
+      const lag = this.camLag;
+      const fpLag = this.flatPortals.find((p) => p.id === lag.portalId);
+      if (fpLag) {
+        const sCam = _v0.subVectors(camPos, fpLag.center).dot(fpLag.normal);
+        const sAv = _v1.subVectors(avatarPos, fpLag.center).dot(fpLag.normal);
+        if (sCam * sAv < 0 && avatarPos.distanceTo(fpLag.center) < this.smoothCamDist * baseWalkerScale + fpLag.radius + 2.5) {
+          camSheet = lag.prevSheet;
+          showAvatarOnMain = false;
+          showAvatarInPortalId = fpLag.id;
+          keepPortalVisibleId = fpLag.id;
+        } else {
+          this.camLag = null;
+        }
+      } else {
+        this.camLag = null;
+      }
+    } else if (thirdPerson && this.camLag && this.camLag.kind === 'paired') {
+      const lag = this.camLag;
+      const fpExit = this.flatPortals.find((p) => p.id === lag.exitPortalId);
+      if (fpExit) {
+        const sCam = _v0.subVectors(camPos, fpExit.center).dot(fpExit.normal);
+        const sAv = _v1.subVectors(avatarPos, fpExit.center).dot(fpExit.normal);
+        if (sCam * sAv < 0 && avatarPos.distanceTo(fpExit.center) < this.smoothCamDist * baseWalkerScale + fpExit.radius + 2.5) {
+          const sideSign: 1 | -1 = sCam >= 0 ? 1 : -1;
+          const virtCam = fpExit.computeVirtual(camPos, camR, camU, camB, sideSign);
+          camPos.copy(virtCam.pos);
+          camR.copy(virtCam.R);
+          camU.copy(virtCam.U);
+          camB.copy(virtCam.B);
+          showAvatarOnMain = false;
+          showAvatarInPortalId = lag.entryPortalId;
+          keepPortalVisibleId = lag.entryPortalId;
+        } else {
+          this.camLag = null;
+        }
+      } else {
+        this.camLag = null;
+      }
+    }
+
+    // Smooth continuous spatial banking across Quarter-Turn 90° doorways evaluated AT THE CAMERA'S OWN POSITION!
     if (kind === 'quarter-turn') {
       const qt = world.quarterTurn;
       const halfBand = 2.1;
       const H = qt.atriumHalf;
-      const latDist = Math.min(Math.abs(avatarPos.x), Math.abs(avatarPos.y));
-      if (latDist < qt.doorSize * 0.62 && Math.max(Math.abs(avatarPos.x), Math.abs(avatarPos.y)) > H - qt.doorSize * 1.1) {
-        const dzS = avatarPos.z - qt.zSouth;
-        const dzN = avatarPos.z - qt.zNorth;
+      const latDist = Math.min(Math.abs(camPos.x), Math.abs(camPos.y));
+      if (latDist < qt.doorSize * 0.65 && Math.max(Math.abs(camPos.x), Math.abs(camPos.y)) > H - qt.doorSize * 1.15) {
+        const dzS = camPos.z - qt.zSouth;
+        const dzN = camPos.z - qt.zNorth;
+        let qtBankAngle = 0;
         if (Math.abs(dzS) < halfBand) {
           const w = quinticSmooth(1 - Math.abs(dzS) / halfBand);
           qtBankAngle = (dzS >= 0 ? 1 : -1) * (Math.PI * 0.25) * w;
@@ -1956,24 +2739,21 @@ export class LocalSurgeryRenderer {
           rollZVec(camR, qtBankAngle);
           rollZVec(camU, qtBankAngle);
           rollZVec(camB, qtBankAngle);
-          camFwd.copy(camB).negate();
         }
       }
     }
 
-    // Smooth continuous spatial scaling across Scale-Shift doorways (3.8 m zone: 1 -> 1/sqrt(lam) -> 1/lam -> ZERO 1-frame height drop!)
-    const baseWalkerScale = kind === 'scale-portal' || kind === 'arboretum' ? state.walkerScale : 1.0;
-    let walkerScale = baseWalkerScale;
-    if (kind === 'scale-portal' || kind === 'arboretum') {
+    // Smooth continuous spatial height scaling across Scale-Shift doorways evaluated AT THE CAMERA'S OWN POSITION!
+    if (!thirdPerson && (kind === 'scale-portal' || kind === 'arboretum')) {
       const cx = kind === 'arboretum' ? world.arboretum.scaleCenterX : 0;
       const zA = kind === 'arboretum' ? world.arboretum.scaleZA : world.scalePortal.zA;
       const zB = kind === 'arboretum' ? world.arboretum.scaleZB : world.scalePortal.zB;
       const hwA = kind === 'arboretum' ? world.arboretum.scaleHalfWA : world.scalePortal.halfWA;
       const lam = kind === 'arboretum' ? world.arboretum.scaleFactor : world.scalePortal.scaleFactor;
       const halfBand = 1.9;
-      if (Math.abs(avatarPos.x - cx) < hwA * 1.15) {
-        const dzA = avatarPos.z - zA;
-        const dzB = avatarPos.z - zB;
+      if (Math.abs(camPos.x - cx) < hwA * 1.15) {
+        const dzA = camPos.z - zA;
+        const dzB = camPos.z - zB;
         let mul = 1.0;
         if (Math.abs(dzA) < halfBand) {
           const w = quinticSmooth(1 - Math.abs(dzA) / halfBand);
@@ -1982,345 +2762,26 @@ export class LocalSurgeryRenderer {
           const w = quinticSmooth(1 - Math.abs(dzB) / halfBand);
           mul = dzB >= 0 ? Math.pow(lam, 0.5 * w) : Math.pow(lam, -0.5 * w);
         }
-        if (Math.abs(mul - 1.0) > 1e-4) {
-          walkerScale = baseWalkerScale * mul;
-          if (Math.abs(avatarPos.y - EYE_HEIGHT * baseWalkerScale) < 0.08) {
-            avatarPos.y = EYE_HEIGHT * walkerScale;
-          }
+        if (Math.abs(mul - 1.0) > 1e-4 && Math.abs(camPos.y - EYE_HEIGHT * baseWalkerScale) < 0.08) {
+          camPos.y = EYE_HEIGHT * baseWalkerScale * mul;
         }
       }
     }
 
-    // Check proximity to any curved throat sphere so third-person distance glides smoothly inward before entry!
-    let avSphereClearance = Infinity;
-    for (const sp of this.spherePortals) {
-      if (sp.mode === 2) continue;
-      const cl = avatarPos.distanceTo(sp.center) - sp.radius;
-      if (cl < avSphereClearance) avSphereClearance = cl;
-    }
-
-    let camPos = avatarPos;
-    if (thirdPerson && state.chart.kind === 'exterior') {
-      const f = state.chart.frame;
-      const avR = new THREE.Vector3(f.right[0], f.right[1], f.right[2]);
-      const avU = new THREE.Vector3(f.up[0], f.up[1], f.up[2]);
-      const avB = new THREE.Vector3(f.back[0], f.back[1], f.back[2]);
-      if (Math.abs(qtBankAngle) > 1e-5) {
-        rollZVec(avR, qtBankAngle);
-        rollZVec(avU, qtBankAngle);
-        rollZVec(avB, qtBankAngle);
-      }
-      this.placeAvatar(this.extAvatar, avatarPos, avR, avU, avB, walkerScale);
-      this.extAvatar.group.visible = true;
-
-      const baseTarget = kind === 'quarter-turn' ? Math.min(camDist, 3.1) : camDist;
-      const sphereBlend = avSphereClearance < 2.6 ? quinticSmooth(avSphereClearance / 2.6) : 1.0;
-      const targetDist = 1.85 + (baseTarget - 1.85) * sphereBlend;
-      this.smoothCamDist += (targetDist - this.smoothCamDist) * 0.22;
-
-      const effDist = this.smoothCamDist * walkerScale;
-      const upLift = (kind === 'rp3' ? 0.34 : 0.52) * walkerScale * (0.4 + 0.6 * sphereBlend);
-      const desired = avatarPos.clone()
-        .addScaledVector(camFwd, -effDist)
-        .addScaledVector(avU, upLift);
-      camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
-      // Gentle downward camera pitch in third-person mode so the avatar stays cleanly framed even close to spheres
-      const tiltRad = (kind === 'rp3' ? 0.135 : 0.165) * (0.45 + 0.55 * sphereBlend);
-      if (tiltRad > 1e-4) {
-        const ct = Math.cos(tiltRad);
-        const st = Math.sin(tiltRad);
-        const u0 = camU.clone();
-        const b0 = camB.clone();
-        camB.copy(b0).multiplyScalar(ct).addScaledVector(u0, st).normalize();
-        camU.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
-        camFwd.copy(camB).negate();
-      }
-    } else {
-      this.extAvatar.group.visible = false;
-    }
-
-    // Tighten near plane right before crossing any spherical portal surface so the front cap never clips!
-    let minSphereClearance = Infinity;
-    for (const sp of this.spherePortals) {
-      const clear = camPos.distanceTo(sp.center) - sp.radius;
-      if (clear < minSphereClearance) minSphereClearance = clear;
-    }
-    if (minSphereClearance < 0.55) {
-      this.mainCam.near = Math.max(0.008, Math.min(0.06, minSphereClearance * 0.35));
-      this.mainCam.updateProjectionMatrix();
-    }
-
-    const isMainMirrored = setCameraFromBasis(this.mainCam, camPos, camR, camU, camB);
-
-    for (const sp of this.spherePortals) {
-      sp.mat.uniforms.uCamPos.value.copy(camPos);
-      if (sp.mode === 2) {
-        sp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
-      }
-    }
-
-    // Frustum culling: render ONLY active flat portals actually inside the camera frustum!
-    _projScreen.multiplyMatrices(this.mainCam.projectionMatrix, this.mainCam.matrixWorldInverse);
-    _frustum.setFromProjectionMatrix(_projScreen);
-
-    // Helper to render the live Bag of Gold rotunda portal from any viewpoint & sheet (mainCam OR flat portalCam!)
-    const spBag = this.spherePortals.find((sp) => sp.mode === 2);
-    const renderBagForView = (
-      viewPos: THREE.Vector3,
-      viewR: THREE.Vector3,
-      viewU: THREE.Vector3,
-      viewB: THREE.Vector3,
-      vpW: number,
-      vpH: number,
-      sheet: Sheet3,
-    ) => {
-      if (!spBag) return;
-      const bagSc = this.ensureBagScene(world);
-      if (this.bagAvatar) this.bagAvatar.group.visible = false;
-      const dirA = _v0.subVectors(viewPos, spBag.center);
-      const d = dirA.length();
-      if (d > 1e-4) dirA.multiplyScalar(1 / d);
-      else dirA.set(0, 0, 1);
-      const approachOffset = Math.max(0, d - spBag.radius);
-      const bagCamPos = dirA.clone().multiplyScalar(this.bagExitRadius + approachOffset);
-
-      if (this.bagExitSkyMat) {
-        const idx = Math.min(sheet, spBag.outerRTs.length - 1);
-        this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRTs[idx].texture;
-        this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
-        this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
-      }
-
-      this.portalCam.fov = fov;
-      this.portalCam.aspect = aspect;
-      this.portalCam.near = 0.05;
-      this.portalCam.far = 175;
-      this.portalCam.updateProjectionMatrix();
-      setCameraFromBasis(this.portalCam, bagCamPos, viewR, viewU, viewB);
-
-      this.renderer.setRenderTarget(this.bagPortalRT);
-      this.renderer.clear();
-      this.renderer.render(bagSc, this.portalCam);
-      spBag.mat.uniforms.uBagTex.value = this.bagPortalRT.texture;
-      spBag.mat.uniforms.uViewport.value.set(vpW, vpH);
-    };
-
-    // Sort visible portals by distance so nearest portals always get RT slots first
-    const visiblePortals: Array<{ fp: FlatPortalSpec; dist: number; signed: number; sideSign: 1 | -1 }> = [];
-    for (const fp of this.flatPortals) {
-      if (!fp.active) continue;
-      const dist = camPos.distanceTo(fp.center);
-      if (dist > 54) continue;
-      const signed = _v0.subVectors(camPos, fp.center).dot(fp.normal);
-      if (!fp.twoSided && signed <= 0.0005) {
-        fp.mesh.visible = false;
-        continue;
-      }
-
-      // In third-person view, if a portal sits directly between the trailing camera and the avatar
-      // (right after the avatar crosses!), hide it briefly so the avatar stays cleanly unobstructed!
-      if (thirdPerson) {
-        const avSigned = _v1.subVectors(avatarPos, fp.center).dot(fp.normal);
-        if (signed * avSigned < 0) {
-          const denom = signed - avSigned;
-          if (Math.abs(denom) > 1e-5) {
-            const hitT = signed / denom;
-            const hitPt = _v2.lerpVectors(camPos, avatarPos, hitT);
-            if (hitPt.distanceTo(fp.center) < fp.radius + 0.45) {
-              fp.mesh.visible = false;
-              continue;
-            }
-          }
-        }
-      }
-
-      // NEVER hide a two-sided portal at |signed| ~ 0 — choose sideSign cleanly from camera forward!
-      const sideSign: 1 | -1 = signed > 1e-5
-        ? 1
-        : signed < -1e-5
-          ? -1
-          : (camFwd.dot(fp.normal) <= 0 ? 1 : -1);
-
-      // Anti-clip portal sleeve / cut push-back so `mainCam.near` NEVER slices through the portal on crossing!
-      const absSigned = Math.abs(signed);
-      if (fp.geomKind === 'sleeve') {
-        const closeT = Math.max(0, Math.min(1, (0.65 - absSigned) / 0.55));
-        const sleeveDepth = 0.002 + closeT * 0.28;
-        fp.mesh.position.copy(fp.center);
-        fp.mesh.scale.set(1, 1, sideSign * sleeveDepth);
-      } else {
-        const pushBack = absSigned < 0.35 ? Math.max(0, 0.24 - absSigned) : 0;
-        fp.mesh.position.copy(fp.center).addScaledVector(fp.normal, -sideSign * pushBack);
-        fp.mesh.scale.set(1, 1, 1);
-      }
-
-      // Smoothly fade edge shimmer to zero before crossing so no glowing rim snaps off
-      const rimFade = Math.max(0, Math.min(1, (absSigned - 0.18) / 0.72));
-      fp.mat.uniforms.uRimStrength.value = fp.baseRimStrength * rimFade;
-
-      _sphere.set(fp.center, fp.radius + 0.45);
-      if (!_frustum.intersectsSphere(_sphere)) {
-        fp.mesh.visible = false;
-        continue;
-      }
-      visiblePortals.push({ fp, dist, signed, sideSign });
-    }
-    visiblePortals.sort((a, b) => a.dist - b.dist);
-
-    // Pass 1: Render each visible flat portal into its own reusable WebGLRenderTarget
-    const maxPortals = Math.min(visiblePortals.length, this.portalRTs.length);
-    for (let i = 0; i < maxPortals; i++) {
-      const { fp, signed, sideSign } = visiblePortals[i];
-      const rt = this.portalRTs[i];
-      const virt = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
-
-      // Render Bag of Gold from the virtual portal camera on `fp.targetSheet` so Bag reflects its own sheet!
-      if (spBag && virt.pos.distanceTo(spBag.center) < 34) {
-        renderBagForView(virt.pos, virt.R, virt.U, virt.B, rt.width, rt.height, fp.targetSheet);
-      }
-
-      this.portalCam.fov = fov;
-      this.portalCam.aspect = aspect;
-      this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
-      this.portalCam.far = 175;
-      this.portalCam.updateProjectionMatrix();
-      setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
-      applyObliqueNearPlane(this.portalCam, virt.exitPoint, virt.exitNormal);
-
-      // Hide flat portals during depth-1 portal capture; hide avatar if portal views a different sheet!
-      for (const other of this.flatPortals) other.mesh.visible = false;
-      this.extAvatar.group.visible = thirdPerson && fp.targetSheet === currentSheet;
-      this.applyLookAndSheet(lookId, fp.targetSheet);
-      this.skyMesh.position.copy(virt.pos);
-      for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(virt.pos);
-
-      this.renderer.setRenderTarget(rt);
-      this.renderer.clear();
-      this.renderer.render(this.extScene, this.portalCam);
-
-      fp.mat.uniforms.uPortalTex.value = rt.texture;
-    }
-
-    // Live entry-matched Bag of Gold portal pass for mainCam (after flat portals so uBagTex matches mainCam!)
-    if (spBag) {
-      _sphere.set(spBag.center, spBag.radius + 0.25);
-      if (_frustum.intersectsSphere(_sphere)) {
-        renderBagForView(camPos, camR, camU, camB, this.lastViewportW, this.lastViewportH, currentSheet);
-      }
-    }
-
-    // Live 3D "Space Between" throat portal pass for visible RP^3 & Mirror Wormhole spheres in main view!
-    // Renders (1) live 3D exit world into throatFarRT -> (2) live 7.2 m curved throat gallery into sphereThroatRTs[slot]!
-    let throatSlot = 0;
-    for (const sp of this.spherePortals) {
-      if (sp.mode === 2) continue;
-      if (throatSlot >= this.sphereThroatRTs.length) break;
-      const distSp = camPos.distanceTo(sp.center);
-      if (distSp > 26) continue;
-      _sphere.set(sp.center, sp.radius + 0.35);
-      if (!_frustum.intersectsSphere(_sphere)) continue;
-
-      const isRP3Sp = sp.mode === 1;
-      const isArbSp = kind === 'arboretum';
-      const cache = this.ensureThroatCache(world, isRP3Sp, isArbSp);
-      const Lvis = cache.visualHalfLen;
-      const targetThroatRT = this.sphereThroatRTs[throatSlot++];
-
-      // Tangent basis on S^2 along radial approach direction u = normalize(camPos - sp.center)
-      const u = _v0.subVectors(camPos, sp.center);
-      const dC = u.length();
-      if (dC > 1e-4) u.multiplyScalar(1 / dC);
-      else u.set(0, 0, 1);
-      const uDir = u.clone();
-      const refUp = Math.abs(uDir.y) < 0.92 ? _v1.set(0, 1, 0) : _v1.set(0, 0, 1);
-      const eUp = refUp.clone().addScaledVector(uDir, -refUp.dot(uDir)).normalize();
-      const eRight = _v2.crossVectors(eUp, uDir).normalize().clone();
-
-      const dOut = Math.max(0.005, dC - sp.radius);
-      const thCamPos = new THREE.Vector3(0, 0, Lvis + dOut);
-      const toThroat = (v: THREE.Vector3) => new THREE.Vector3(v.dot(eRight), v.dot(eUp), v.dot(uDir)).normalize();
-      const thR = toThroat(camR);
-      const thU = toThroat(camU);
-      const thB = toThroat(camB);
-
-      // Step A: Render real 3D destination exterior world beyond the far end of the 7.2 m throat!
-      const [gx, gy, gz] = sp.gluing;
-      const nB = new THREE.Vector3(gx * uDir.x, gy * uDir.y, gz * uDir.z).normalize();
-      const toExitExt = (v: THREE.Vector3) => {
-        const perpX = v.x * eRight.x + v.y * eUp.x;
-        const perpY = v.x * eRight.y + v.y * eUp.y;
-        const perpZ = v.x * eRight.z + v.y * eUp.z;
-        return new THREE.Vector3(
-          -v.z * nB.x + gx * perpX,
-          -v.z * nB.y + gy * perpY,
-          -v.z * nB.z + gz * perpZ,
-        ).normalize();
-      };
-      const dExit = 2 * Lvis + dOut;
-      const farPos = sp.innerCapturePos.clone().addScaledVector(nB, sp.radius - dExit);
-      const exitPt = sp.innerCapturePos.clone().addScaledVector(nB, sp.radius);
-      const farR = toExitExt(thR);
-      const farU = toExitExt(thU);
-      const farB = toExitExt(thB);
-
-      this.portalCam.fov = fov;
-      this.portalCam.aspect = aspect;
-      this.portalCam.near = 0.05;
-      this.portalCam.far = 175;
-      this.portalCam.updateProjectionMatrix();
-      const isFarMirrored = setCameraFromBasis(this.portalCam, farPos, farR, farU, farB);
-      applyObliqueNearPlane(this.portalCam, exitPt, nB);
-
-      this.portalGroup.visible = false;
-      this.extAvatar.group.visible = false;
-      this.applyLookAndSheet(lookId, currentSheet);
-      this.skyMesh.position.copy(farPos);
-
-      this.renderer.setRenderTarget(this.throatFarRT);
-      this.renderer.clear();
-      this.renderer.render(this.extScene, this.portalCam);
-      this.portalGroup.visible = true;
-
-      // Step B: Render the real 3D 7.2 m Space-Between gallery (with live exit world at z = -Lvis!)
-      cache.avatar.group.visible = false;
-      cache.nearCapMesh.visible = false; // camera is outside +Lvis looking INTO the entry mouth!
-      cache.farCapMesh.visible = true;
-      cache.farCapMesh.scale.set(1, 1, 0.04);
-
-      this.portalCam.fov = fov;
-      this.portalCam.aspect = aspect;
-      this.portalCam.near = Math.max(0.02, Math.min(0.08, dOut * 0.4));
-      this.portalCam.far = 175;
-      this.portalCam.updateProjectionMatrix();
-      const isThMirrored = setCameraFromBasis(this.portalCam, thCamPos, thR, thU, thB);
-
-      cache.farCapMat.uniforms.uPortalTex.value = this.throatFarRT.texture;
-      cache.farCapMat.uniforms.uViewport.value.set(targetThroatRT.width, targetThroatRT.height);
-      cache.farCapMat.uniforms.uFlipX.value = isFarMirrored !== isThMirrored ? 1.0 : 0.0;
-      cache.farCapMat.uniforms.uDistort.value = 0.14 * (1 - sp.mat.uniforms.uCritRatio.value);
-      cache.farCapMat.uniforms.uRimStrength.value = 0.24;
-
-      this.renderer.setRenderTarget(targetThroatRT);
-      this.renderer.clear();
-      this.renderer.render(cache.scene, this.portalCam);
-
-      sp.mat.uniforms.uLiveTex.value = targetThroatRT.texture;
-      sp.mat.uniforms.uViewport.value.set(this.lastViewportW, this.lastViewportH);
-      sp.mat.uniforms.uUseLive.value = 1.0;
-      sp.mat.uniforms.uFlipX.value = 0.0;
-    }
-
-    // Restore visible flat portals, avatar & main sheet/lighting
-    for (const fp of this.flatPortals) fp.mesh.visible = false;
-    for (let i = 0; i < maxPortals; i++) visiblePortals[i].fp.mesh.visible = true;
-    this.extAvatar.group.visible = thirdPerson;
-
-    this.applyLookAndSheet(lookId, currentSheet);
-    this.skyMesh.position.copy(camPos);
-    for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(camPos);
-
-    // Pass 2: Render main scene (directly to canvas when det = +1, or via horizontal mirror blit when det = -1!)
-    this.renderSceneWithOptionalMirrorFlip(this.extScene, this.mainCam, isMainMirrored);
+    renderExteriorFrame({
+      camPos,
+      camR,
+      camU,
+      camB,
+      camSheet,
+      avatarSheet: currentSheet,
+      avatarPosForStraddle: showAvatarOnMain ? avatarPos : null,
+      showAvatarOnMain,
+      showAvatarInPortalId,
+      keepPortalVisibleId,
+      inSphereAvatar: null,
+    });
+    commitHistory();
   }
 
   private renderSceneWithOptionalMirrorFlip(
