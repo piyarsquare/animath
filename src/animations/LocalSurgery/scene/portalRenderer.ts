@@ -31,6 +31,7 @@ import {
   BAG_SPHERE_FS,
   MIRROR_BLIT_FS,
   MIRROR_BLIT_VS,
+  NAKED_THROAT_SKY_FS,
   PORTAL_WINDOW_FS,
   PORTAL_WINDOW_VS,
   SKY_DOME_FS,
@@ -71,13 +72,12 @@ function applyObliqueNearPlane(
 ): void {
   // Check signed distance from camera to exit plane along planeNormalWorld (which points INTO destination)
   const signedDist = _v0.subVectors(camera.position, planePointWorld).dot(planeNormalWorld);
-  // Camera should be strictly behind the exit plane (signedDist < -0.04); otherwise skip oblique clip
-  if (signedDist >= -0.04) return;
+  // Keep oblique clip active right down to 3 mm from the boundary so objects behind the exit never flash!
+  if (signedDist >= -0.003) return;
 
   _plane.setFromNormalAndCoplanarPoint(planeNormalWorld, planePointWorld);
   _plane.applyMatrix4(camera.matrixWorldInverse);
-  // In view space, plane normal should face away from camera (z < 0) and constant < 0
-  if (_plane.constant >= -0.01) return;
+  if (_plane.constant >= -0.002) return;
 
   _clipV4.set(_plane.normal.x, _plane.normal.y, _plane.normal.z, _plane.constant);
   const proj = camera.projectionMatrix;
@@ -127,6 +127,76 @@ function lensMmToFovDeg(mm: number, aspect: number): number {
   return (2 * Math.atan(tanHalf) * 180) / Math.PI;
 }
 
+/**
+ * Open-front hollow rectangular portal sleeve (back cap at local z = -1 plus 4 side walls
+ * from z = 0 to z = -1). Scaling `mesh.scale.z = sideSign * depth` pushes the portal cap
+ * cleanly past `camera.near` as the walker crosses the doorway plane, eliminating near-plane
+ * flicker completely without shifting screen-space portal UVs.
+ */
+function makeRectPortalSleeveGeo(w: number, h: number): THREE.BufferGeometry {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const pushQuad = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    d: [number, number, number],
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+    ud: [number, number],
+  ) => {
+    pos.push(...a, ...b, ...c, ...a, ...c, ...d);
+    uv.push(...ua, ...ub, ...uc, ...ua, ...uc, ...ud);
+  };
+  // Back cap at z = -1 (full 0..1 UVs for rim glow when far away)
+  pushQuad([-hw, -hh, -1], [hw, -hh, -1], [hw, hh, -1], [-hw, hh, -1], [0, 0], [1, 0], [1, 1], [0, 1]);
+  // 4 inner sleeve walls from z = 0 to z = -1 (interior UV = 0.5 so rim stays clean on crossing)
+  pushQuad([-hw, -hh, 0], [-hw, -hh, -1], [-hw, hh, -1], [-hw, hh, 0], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  pushQuad([hw, -hh, -1], [hw, -hh, 0], [hw, hh, 0], [hw, hh, -1], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  pushQuad([-hw, hh, 0], [hw, hh, 0], [hw, hh, -1], [-hw, hh, -1], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  pushQuad([-hw, -hh, -1], [hw, -hh, -1], [hw, -hh, 0], [-hw, -hh, 0], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/** Open-front hollow circular portal sleeve (back disk at local z = -1 + cylindrical skirt 0..-1). */
+function makeDiskPortalSleeveGeo(r: number, segs = 44): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
+    // Back disk triangle at z = -1
+    pos.push(0, 0, -1, r * c0, r * s0, -1, r * c1, r * s1, -1);
+    uv.push(0.5, 0.5, 0.5 + 0.5 * c0, 0.5 + 0.5 * s0, 0.5 + 0.5 * c1, 0.5 + 0.5 * s1);
+    // Cylindrical sleeve wall from z = 0 to z = -1
+    pos.push(
+      r * c0, r * s0, 0,
+      r * c0, r * s0, -1,
+      r * c1, r * s1, -1,
+      r * c0, r * s0, 0,
+      r * c1, r * s1, -1,
+      r * c1, r * s1, 0,
+    );
+    uv.push(0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 interface FlatPortalSpec {
   id: string;
   mesh: THREE.Mesh;
@@ -136,6 +206,8 @@ interface FlatPortalSpec {
   radius: number;
   twoSided: boolean;
   isMirror: boolean;
+  geomKind: 'sleeve' | 'cut';
+  baseRimStrength: number;
   targetSheet: Sheet3;
   active: boolean;
   computeVirtual: (
@@ -219,6 +291,7 @@ export class LocalSurgeryRenderer {
   private throatScene: THREE.Scene | null = null;
   private throatFarCapMat: THREE.ShaderMaterial | null = null;
   private throatNearCapMat: THREE.ShaderMaterial | null = null;
+  private throatNakedSkyMat: THREE.ShaderMaterial | null = null;
   private throatSig = '';
 
   // Caching signatures so we rebuild scenes / CubeMaps ONLY when needed
@@ -461,15 +534,16 @@ export class LocalSurgeryRenderer {
     critRatio: number;
     shareOuterAsInner?: boolean;
   }): void {
-    const outerRT = new THREE.WebGLCubeRenderTarget(this.cubeRes, {
+    const isBag = opts.mode === 2;
+    const rtRes = isBag ? this.cubeRes : Math.min(256, this.cubeRes);
+    const outerRT = new THREE.WebGLCubeRenderTarget(rtRes, {
       generateMipmaps: true,
       minFilter: THREE.LinearMipmapLinearFilter,
       type: this.rtType,
     });
-    const isBag = opts.mode === 2;
     const ownsInnerRT = !opts.shareOuterAsInner && !isBag;
     const innerRT = ownsInnerRT
-      ? new THREE.WebGLCubeRenderTarget(this.cubeRes, {
+      ? new THREE.WebGLCubeRenderTarget(rtRes, {
           generateMipmaps: true,
           minFilter: THREE.LinearMipmapLinearFilter,
           type: this.rtType,
@@ -534,7 +608,7 @@ export class LocalSurgeryRenderer {
     rimTint: [number, number, number],
   ): void {
     const mat = this.createFlatPortalMat(false, true, rimTint, 0.42);
-    const mesh = new THREE.Mesh(new THREE.CircleGeometry(radius, 44), mat);
+    const mesh = new THREE.Mesh(makeDiskPortalSleeveGeo(radius, 44), mat);
     mesh.position.set(center[0], center[1], center[2]);
     this.portalGroup.add(mesh);
 
@@ -548,6 +622,8 @@ export class LocalSurgeryRenderer {
       radius,
       twoSided: true,
       isMirror: false,
+      geomKind: 'sleeve',
+      baseRimStrength: 0.42,
       targetSheet: 1,
       active: true,
       computeVirtual: (camPos, camR, camU, camB, sideSign) => ({
@@ -576,7 +652,7 @@ export class LocalSurgeryRenderer {
     ];
     for (const [id, zSrc, zDst] of pairs) {
       const mat = this.createFlatPortalMat(nonOrientable, false, [0.95, 0.78, 0.42], 0.32);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(halfW * 2, height), mat);
+      const mesh = new THREE.Mesh(makeRectPortalSleeveGeo(halfW * 2, height), mat);
       mesh.position.set(cx, height * 0.5, zSrc);
       this.portalGroup.add(mesh);
 
@@ -591,6 +667,8 @@ export class LocalSurgeryRenderer {
         radius: Math.hypot(halfW, height * 0.5),
         twoSided: true,
         isMirror: nonOrientable,
+        geomKind: 'sleeve',
+        baseRimStrength: 0.32,
         targetSheet: 0,
         active: true,
         computeVirtual: (camPos, camR, camU, camB, sideSign) => ({
@@ -624,7 +702,7 @@ export class LocalSurgeryRenderer {
     ];
     for (const [id, zSrc, zDst, hw, hSrc, hDst, mult] of specs) {
       const mat = this.createFlatPortalMat(false, false, [0.95, 0.72, 0.30], 0.34);
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(hw * 2, hSrc), mat);
+      const mesh = new THREE.Mesh(makeRectPortalSleeveGeo(hw * 2, hSrc), mat);
       mesh.position.set(cx, hSrc * 0.5, zSrc);
       this.portalGroup.add(mesh);
 
@@ -638,6 +716,8 @@ export class LocalSurgeryRenderer {
         radius: Math.hypot(hw, hSrc * 0.5),
         twoSided: true,
         isMirror: false,
+        geomKind: 'sleeve',
+        baseRimStrength: 0.34,
         targetSheet: 0,
         active: true,
         computeVirtual: (camPos, camR, camU, camB, sideSign) => ({
@@ -709,6 +789,8 @@ export class LocalSurgeryRenderer {
       radius: Math.hypot(width * 0.5, height * 0.5),
       twoSided: opts.twoSided,
       isMirror: false,
+      geomKind: 'cut',
+      baseRimStrength: 0.0,
       targetSheet: opts.targetSheet,
       active: true,
       computeVirtual: (camPos, camR, camU, camB, sideSign) => {
@@ -737,7 +819,7 @@ export class LocalSurgeryRenderer {
     });
   }
 
-  private ensureSceneBuilt(world: LocalSurgeryWorld, currentSheet: Sheet3): void {
+  private ensureSceneBuilt(world: LocalSurgeryWorld): void {
     const kind = world.anomalyKind;
     const st = world.getState();
     const centerStory = kind === 'screw' && st.chart.kind === 'exterior'
@@ -755,7 +837,8 @@ export class LocalSurgeryRenderer {
     } else if (kind === 'pillar') {
       sig += `:${world.pillar.mode}:${world.pillar.deficitDeg.toFixed(1)}`;
     } else if (kind === 'saddle-pillar') {
-      sig += `:${world.saddlePillar.excessDeg.toFixed(1)}:${currentSheet}`;
+      // Do NOT include currentSheet in sceneSig so crossing Chart 0 <-> Chart 1 never rebuilds the courtyard!
+      sig += `:${world.saddlePillar.excessDeg.toFixed(1)}`;
     } else if (kind === 'screw') {
       sig += `:${world.screw.burgersH.toFixed(2)}:${centerStory}`;
     } else if (kind === 'bag') {
@@ -843,7 +926,7 @@ export class LocalSurgeryRenderer {
       for (const [planeTag, zSrc, zDst, sgn] of qtPlanes) {
         for (let side = 0; side < 4; side++) {
           const mat = this.createFlatPortalMat(false, false, [0.92, 0.78, 0.44], 0.30);
-          const mesh = new THREE.Mesh(new THREE.PlaneGeometry(ds, ds), mat);
+          const mesh = new THREE.Mesh(makeRectPortalSleeveGeo(ds, ds), mat);
           const c = wallCenters[side];
           mesh.position.set(c[0], c[1], zSrc);
           this.portalGroup.add(mesh);
@@ -859,6 +942,8 @@ export class LocalSurgeryRenderer {
             radius: ds * 0.72,
             twoSided: true,
             isMirror: false,
+            geomKind: 'sleeve',
+            baseRimStrength: 0.30,
             targetSheet: 0,
             active: true,
             computeVirtual: (camPos, camR, camU, camB, sideSign) => {
@@ -1045,48 +1130,44 @@ export class LocalSurgeryRenderer {
       const E = (Math.max(30, Math.min(180, sp.excessDeg)) * Math.PI) / 180;
       const halfE = 0.5 * E;
       const rot = Math.PI - halfE;
-      if (currentSheet === 0) {
-        // Chart 0 North cut (theta = pi): East side looks into Chart 1 via +rot, West side via -rot!
-        this.addRadialCutPortal({
-          id: 'saddle:north',
-          theta: Math.PI,
-          rCore: sp.coreRadius + 0.02,
-          rMax: 24.0,
-          yMin: -0.08,
-          yMax: 16.0,
-          twoSided: true,
-          normalSign: -1, // +normal = East (+1, 0, 0)
-          rotRadPos: rot,
-          rotRadNeg: -rot,
-          targetSheet: 1,
-        });
-      } else {
-        // Chart 1 (Hidden Extra Wedge |theta| < E/2): East (+halfE) & West (-halfE) boundary walls back to Chart 0!
-        this.addRadialCutPortal({
-          id: 'saddle:wedge:E',
-          theta: halfE,
-          rCore: sp.coreRadius + 0.02,
-          rMax: 24.0,
-          yMin: -0.08,
-          yMax: 16.0,
-          twoSided: false,
-          normalSign: -1, // dir = (+, +), (-dirZ, 0, +dirX) = (-, +) points inward toward theta=0!
-          rotRadPos: rot,
-          targetSheet: 0,
-        });
-        this.addRadialCutPortal({
-          id: 'saddle:wedge:W',
-          theta: -halfE,
-          rCore: sp.coreRadius + 0.02,
-          rMax: 24.0,
-          yMin: -0.08,
-          yMax: 16.0,
-          twoSided: false,
-          normalSign: 1, // dir = (-, +), (+dirZ, 0, -dirX) = (+, +) points inward toward theta=0!
-          rotRadPos: -rot,
-          targetSheet: 0,
-        });
-      }
+      // Pre-build ALL 3 saddle portals once and simply toggle `active` per sheet (zero rebuild on crossing!)
+      this.addRadialCutPortal({
+        id: 'saddle:north',
+        theta: Math.PI,
+        rCore: sp.coreRadius + 0.02,
+        rMax: 24.0,
+        yMin: -0.08,
+        yMax: 16.0,
+        twoSided: true,
+        normalSign: -1,
+        rotRadPos: rot,
+        rotRadNeg: -rot,
+        targetSheet: 1,
+      });
+      this.addRadialCutPortal({
+        id: 'saddle:wedge:E',
+        theta: halfE,
+        rCore: sp.coreRadius + 0.02,
+        rMax: 24.0,
+        yMin: -0.08,
+        yMax: 16.0,
+        twoSided: false,
+        normalSign: -1,
+        rotRadPos: rot,
+        targetSheet: 0,
+      });
+      this.addRadialCutPortal({
+        id: 'saddle:wedge:W',
+        theta: -halfE,
+        rCore: sp.coreRadius + 0.02,
+        rMax: 24.0,
+        yMin: -0.08,
+        yMax: 16.0,
+        twoSided: false,
+        normalSign: 1,
+        rotRadPos: -rot,
+        targetSheet: 0,
+      });
     }
   }
 
@@ -1129,17 +1210,20 @@ export class LocalSurgeryRenderer {
     const co = isRP3
       ? (anomalyId.startsWith('arb') ? world.arbRp3.coeffs : world.rp3.coeffs)
       : (anomalyId.startsWith('arb') ? world.arbWormhole.coeffs : world.wormhole.coeffs);
-    const sig = `${isRP3 ? 'rp3' : 'wh'}:${co.rOut.toFixed(2)}:${co.rMin.toFixed(2)}:${co.halfLength.toFixed(2)}`;
+    const pavilionWalls = !isRP3 && !anomalyId.startsWith('arb') && world.wormhole.config.pavilionWalls;
+    const sig = `${isRP3 ? 'rp3' : 'wh'}:${pavilionWalls ? 1 : 0}:${co.rOut.toFixed(2)}:${co.rMin.toFixed(2)}:${co.halfLength.toFixed(2)}`;
     if (this.throatScene && this.throatSig === sig) return this.throatScene;
     if (this.throatScene) {
       disposeGroupGeometries(this.throatScene);
       this.throatFarCapMat?.dispose();
       this.throatNearCapMat?.dispose();
+      this.throatNakedSkyMat?.dispose();
       this.throatScene = null;
       this.throatFarCapMat = null;
       this.throatNearCapMat = null;
+      this.throatNakedSkyMat = null;
     }
-    const built = buildThroatInteriorScene(co, isRP3, this.mats);
+    const built = buildThroatInteriorScene(co, isRP3, pavilionWalls, this.mats);
     this.throatScene = built.scene;
     const gSign = isRP3
       ? new THREE.Vector3(-1, -1, 1)
@@ -1148,30 +1232,54 @@ export class LocalSurgeryRenderer {
           return new THREE.Vector3(g[0], g[1], 1);
         })();
     const rim = isRP3 ? new THREE.Vector3(0.68, 0.44, 0.95) : new THREE.Vector3(0.38, 0.70, 0.96);
-    const makeCapMat = (gluingVec: THREE.Vector3) =>
-      new THREE.ShaderMaterial({
+
+    if (!pavilionWalls) {
+      built.farPortalMat.dispose();
+      built.nearPortalMat.dispose();
+      this.throatNakedSkyMat = new THREE.ShaderMaterial({
         vertexShader: THROAT_CAP_VS,
-        fragmentShader: THROAT_CAP_FS,
+        fragmentShader: NAKED_THROAT_SKY_FS,
         uniforms: {
-          uCube: { value: null },
-          uCamPos: { value: new THREE.Vector3() },
-          uGluing: { value: gluingVec },
-          uRimTint: { value: rim },
+          uNearCube: { value: null },
+          uFarCube: { value: null },
+          uGluing: { value: gSign },
+          uProgress: { value: 0.5 },
+          uAccent: { value: rim },
         },
-        side: THREE.DoubleSide,
+        side: THREE.BackSide,
         toneMapped: true,
       });
-    this.throatFarCapMat = makeCapMat(gSign);
-    this.throatNearCapMat = makeCapMat(new THREE.Vector3(1, 1, 1));
-    const farMesh = built.scene.getObjectByName('throat-far-cap');
-    const nearMesh = built.scene.getObjectByName('throat-near-cap');
-    if (farMesh instanceof THREE.Mesh) {
-      built.farPortalMat.dispose();
-      farMesh.material = this.throatFarCapMat;
-    }
-    if (nearMesh instanceof THREE.Mesh) {
-      built.nearPortalMat.dispose();
-      nearMesh.material = this.throatNearCapMat;
+      const skyMesh = built.scene.getObjectByName('naked-throat-sky');
+      if (skyMesh instanceof THREE.Mesh) {
+        built.nakedSkyMat?.dispose();
+        skyMesh.material = this.throatNakedSkyMat;
+      }
+    } else {
+      const makeCapMat = (gluingVec: THREE.Vector3) =>
+        new THREE.ShaderMaterial({
+          vertexShader: THROAT_CAP_VS,
+          fragmentShader: THROAT_CAP_FS,
+          uniforms: {
+            uCube: { value: null },
+            uCamPos: { value: new THREE.Vector3() },
+            uGluing: { value: gluingVec },
+            uRimTint: { value: rim },
+          },
+          side: THREE.DoubleSide,
+          toneMapped: true,
+        });
+      this.throatFarCapMat = makeCapMat(gSign);
+      this.throatNearCapMat = makeCapMat(new THREE.Vector3(1, 1, 1));
+      const farMesh = built.scene.getObjectByName('throat-far-cap');
+      const nearMesh = built.scene.getObjectByName('throat-near-cap');
+      if (farMesh instanceof THREE.Mesh) {
+        built.farPortalMat.dispose();
+        farMesh.material = this.throatFarCapMat;
+      }
+      if (nearMesh instanceof THREE.Mesh) {
+        built.nearPortalMat.dispose();
+        nearMesh.material = this.throatNearCapMat;
+      }
     }
     this.throatSig = sig;
     return this.throatScene;
@@ -1311,7 +1419,7 @@ export class LocalSurgeryRenderer {
 
       if (isBag) {
         // Ensure exterior park & Bag outer cubemap are up to date so the 360° open exit horizon shows the real park!
-        this.ensureSceneBuilt(world, currentSheet);
+        this.ensureSceneBuilt(world);
         this.syncMarkers(state.markers);
         this.ensureCubeMaps(world, lookId, currentSheet, state.markers.length);
 
@@ -1347,18 +1455,32 @@ export class LocalSurgeryRenderer {
         return;
       }
 
-      // Wormhole or RP^3 curved Ellis-throat tunnel
-      this.ensureSceneBuilt(world, currentSheet);
+      // Wormhole or RP^3 curved Ellis-throat tunnel (or open-air naked sphere throat!)
+      this.ensureSceneBuilt(world);
       this.syncMarkers(state.markers);
       this.ensureCubeMaps(world, lookId, currentSheet, state.markers.length);
 
       const thSc = this.ensureThroatScene(world, anomalyId);
+      const isRP3Throat = anomalyId.includes('rp3');
       const spTarget = this.spherePortals.find((sp) =>
-        anomalyId.includes('rp3') ? sp.mode === 1 : sp.mode === 0,
+        isRP3Throat ? sp.mode === 1 : sp.mode === 0,
       );
-      if (spTarget && this.throatFarCapMat && this.throatNearCapMat) {
-        this.throatFarCapMat.uniforms.uCube.value = spTarget.innerRT.texture;
-        this.throatNearCapMat.uniforms.uCube.value = spTarget.outerRT.texture;
+      const coTh = isRP3Throat
+        ? (anomalyId.startsWith('arb') ? world.arbRp3.coeffs : world.rp3.coeffs)
+        : (anomalyId.startsWith('arb') ? world.arbWormhole.coeffs : world.wormhole.coeffs);
+      if (spTarget) {
+        if (this.throatFarCapMat && this.throatNearCapMat) {
+          this.throatFarCapMat.uniforms.uCube.value = spTarget.innerRT.texture;
+          this.throatNearCapMat.uniforms.uCube.value = spTarget.outerRT.texture;
+        }
+        if (this.throatNakedSkyMat) {
+          this.throatNakedSkyMat.uniforms.uNearCube.value = spTarget.outerRT.texture;
+          this.throatNakedSkyMat.uniforms.uFarCube.value = spTarget.innerRT.texture;
+          this.throatNakedSkyMat.uniforms.uProgress.value = Math.max(
+            0,
+            Math.min(1, (basis.ell + coTh.halfLength) / Math.max(1e-4, 2 * coTh.halfLength)),
+          );
+        }
       }
 
       const u = _v2.set(basis.u[0], basis.u[1], basis.u[2]).normalize();
@@ -1388,7 +1510,7 @@ export class LocalSurgeryRenderer {
     }
 
     // ── CASE 2: Exterior Flat R^3 + Live Flat Portal Cameras + Spherical Lensed Portals ──
-    this.ensureSceneBuilt(world, currentSheet);
+    this.ensureSceneBuilt(world);
     this.syncMarkers(state.markers);
 
     // Update dynamic sheet targets & live sphere parameters
@@ -1402,6 +1524,12 @@ export class LocalSurgeryRenderer {
       } else if (fp.id === 'ring:main' || fp.id === 'pillar:branch') {
         fp.targetSheet = currentSheet === 0 ? 1 : 0;
         fp.active = true;
+      } else if (fp.id === 'saddle:north') {
+        fp.targetSheet = 1;
+        fp.active = currentSheet === 0;
+      } else if (fp.id === 'saddle:wedge:E' || fp.id === 'saddle:wedge:W') {
+        fp.targetSheet = 0;
+        fp.active = currentSheet === 1;
       } else if (fp.id.startsWith('arb:mirror') || fp.id.startsWith('arb:scale') || fp.id.startsWith('fm') || fp.id.startsWith('sp')) {
         fp.targetSheet = currentSheet;
         fp.active = true;
@@ -1456,74 +1584,106 @@ export class LocalSurgeryRenderer {
     _projScreen.multiplyMatrices(this.mainCam.projectionMatrix, this.mainCam.matrixWorldInverse);
     _frustum.setFromProjectionMatrix(_projScreen);
 
-    // Live entry-matched portal pass for Bag of Gold sphere (seamless walk-in with zero jump!)
+    // Helper to render the live Bag of Gold rotunda portal from any viewpoint (mainCam OR flat portalCam!)
     const spBag = this.spherePortals.find((sp) => sp.mode === 2);
-    if (spBag) {
-      _sphere.set(spBag.center, spBag.radius + 0.25);
-      if (_frustum.intersectsSphere(_sphere)) {
-        const bagSc = this.ensureBagScene(world);
-        const dirA = _v0.subVectors(camPos, spBag.center);
-        const d = dirA.length();
-        if (d > 1e-4) dirA.multiplyScalar(1 / d);
-        else dirA.set(0, 0, 1);
-        const approachOffset = Math.max(0, d - spBag.radius);
-        // At d -> spBag.radius (entry!), bagCamPos -> dirA * bagExitRadius == exact interior entry position!
-        const bagCamPos = dirA.clone().multiplyScalar(this.bagExitRadius + approachOffset);
+    const renderBagForView = (
+      viewPos: THREE.Vector3,
+      viewR: THREE.Vector3,
+      viewU: THREE.Vector3,
+      viewB: THREE.Vector3,
+      vpW: number,
+      vpH: number,
+    ) => {
+      if (!spBag) return;
+      const bagSc = this.ensureBagScene(world);
+      const dirA = _v0.subVectors(viewPos, spBag.center);
+      const d = dirA.length();
+      if (d > 1e-4) dirA.multiplyScalar(1 / d);
+      else dirA.set(0, 0, 1);
+      const approachOffset = Math.max(0, d - spBag.radius);
+      const bagCamPos = dirA.clone().multiplyScalar(this.bagExitRadius + approachOffset);
 
-        if (this.bagExitSkyMat) {
-          this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRT.texture;
-          this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
-          this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
-        }
-
-        this.portalCam.fov = fov;
-        this.portalCam.aspect = aspect;
-        this.portalCam.near = 0.05;
-        this.portalCam.far = 175;
-        this.portalCam.updateProjectionMatrix();
-        setCameraFromBasis(this.portalCam, bagCamPos, camR, camU, camB);
-
-        this.renderer.setRenderTarget(this.bagPortalRT);
-        this.renderer.clear();
-        this.renderer.render(bagSc, this.portalCam);
-        spBag.mat.uniforms.uBagTex.value = this.bagPortalRT.texture;
+      if (this.bagExitSkyMat) {
+        this.bagExitSkyMat.uniforms.uOuterCube.value = spBag.outerRT.texture;
+        this.bagExitSkyMat.uniforms.uCamPos.value.copy(bagCamPos);
+        this.bagExitSkyMat.uniforms.uExitRadius.value = this.bagExitRadius;
       }
-    }
+
+      this.portalCam.fov = fov;
+      this.portalCam.aspect = aspect;
+      this.portalCam.near = 0.05;
+      this.portalCam.far = 175;
+      this.portalCam.updateProjectionMatrix();
+      setCameraFromBasis(this.portalCam, bagCamPos, viewR, viewU, viewB);
+
+      this.renderer.setRenderTarget(this.bagPortalRT);
+      this.renderer.clear();
+      this.renderer.render(bagSc, this.portalCam);
+      spBag.mat.uniforms.uBagTex.value = this.bagPortalRT.texture;
+      spBag.mat.uniforms.uViewport.value.set(vpW, vpH);
+    };
 
     // Sort visible portals by distance so nearest portals always get RT slots first
-    const visiblePortals: Array<{ fp: FlatPortalSpec; dist: number; sideSign: 1 | -1 }> = [];
+    const camFwd = camB.clone().negate();
+    const visiblePortals: Array<{ fp: FlatPortalSpec; dist: number; signed: number; sideSign: 1 | -1 }> = [];
     for (const fp of this.flatPortals) {
       if (!fp.active) continue;
       const dist = camPos.distanceTo(fp.center);
       if (dist > 54) continue;
       const signed = _v0.subVectors(camPos, fp.center).dot(fp.normal);
-      if (!fp.twoSided && signed <= 0.02) {
+      if (!fp.twoSided && signed <= 0.0005) {
         fp.mesh.visible = false;
         continue;
       }
-      if (Math.abs(signed) < 0.015) {
-        fp.mesh.visible = false;
-        continue;
+      // NEVER hide a two-sided portal at |signed| ~ 0 — choose sideSign cleanly from camera forward!
+      const sideSign: 1 | -1 = signed > 1e-5
+        ? 1
+        : signed < -1e-5
+          ? -1
+          : (camFwd.dot(fp.normal) <= 0 ? 1 : -1);
+
+      // Anti-clip portal sleeve / cut push-back so `mainCam.near` NEVER slices through the portal on crossing!
+      const absSigned = Math.abs(signed);
+      if (fp.geomKind === 'sleeve') {
+        const closeT = Math.max(0, Math.min(1, (0.65 - absSigned) / 0.55));
+        const sleeveDepth = 0.002 + closeT * 0.28;
+        fp.mesh.position.copy(fp.center);
+        fp.mesh.scale.set(1, 1, sideSign * sleeveDepth);
+      } else {
+        const pushBack = absSigned < 0.35 ? Math.max(0, 0.24 - absSigned) : 0;
+        fp.mesh.position.copy(fp.center).addScaledVector(fp.normal, -sideSign * pushBack);
+        fp.mesh.scale.set(1, 1, 1);
       }
-      _sphere.set(fp.center, fp.radius + 0.35);
+
+      // Smoothly fade edge shimmer to zero before crossing so no glowing rim snaps off
+      const rimFade = Math.max(0, Math.min(1, (absSigned - 0.18) / 0.72));
+      fp.mat.uniforms.uRimStrength.value = fp.baseRimStrength * rimFade;
+
+      _sphere.set(fp.center, fp.radius + 0.45);
       if (!_frustum.intersectsSphere(_sphere)) {
         fp.mesh.visible = false;
         continue;
       }
-      visiblePortals.push({ fp, dist, sideSign: signed >= 0 ? 1 : -1 });
+      visiblePortals.push({ fp, dist, signed, sideSign });
     }
     visiblePortals.sort((a, b) => a.dist - b.dist);
 
     // Pass 1: Render each visible flat portal into its own reusable WebGLRenderTarget
     const maxPortals = Math.min(visiblePortals.length, this.portalRTs.length);
     for (let i = 0; i < maxPortals; i++) {
-      const { fp, sideSign } = visiblePortals[i];
+      const { fp, signed, sideSign } = visiblePortals[i];
       const rt = this.portalRTs[i];
       const virt = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
 
+      // If this flat portal views the Bag of Gold sphere (e.g. Mirror Doorway II looking at Specimen VI),
+      // render the Bag rotunda from the virtual portal camera so crossing the Mirror Doorway has ZERO Bag pop!
+      if (spBag && fp.targetSheet === currentSheet && virt.pos.distanceTo(spBag.center) < 28) {
+        renderBagForView(virt.pos, virt.R, virt.U, virt.B, rt.width, rt.height);
+      }
+
       this.portalCam.fov = fov;
       this.portalCam.aspect = aspect;
-      this.portalCam.near = 0.06;
+      this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
       this.portalCam.far = 175;
       this.portalCam.updateProjectionMatrix();
       setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
@@ -1540,6 +1700,14 @@ export class LocalSurgeryRenderer {
       this.renderer.render(this.extScene, this.portalCam);
 
       fp.mat.uniforms.uPortalTex.value = rt.texture;
+    }
+
+    // Live entry-matched Bag of Gold portal pass for mainCam (after flat portals so uBagTex matches mainCam!)
+    if (spBag) {
+      _sphere.set(spBag.center, spBag.radius + 0.25);
+      if (_frustum.intersectsSphere(_sphere)) {
+        renderBagForView(camPos, camR, camU, camB, this.lastViewportW, this.lastViewportH);
+      }
     }
 
     // Restore visible flat portals & main sheet/lighting
@@ -1589,9 +1757,11 @@ export class LocalSurgeryRenderer {
       disposeGroupGeometries(this.throatScene);
       this.throatFarCapMat?.dispose();
       this.throatNearCapMat?.dispose();
+      this.throatNakedSkyMat?.dispose();
       this.throatScene = null;
       this.throatFarCapMat = null;
       this.throatNearCapMat = null;
+      this.throatNakedSkyMat = null;
     }
     disposeGroupGeometries(this.markerGroup);
     this.skyMesh.geometry.dispose();

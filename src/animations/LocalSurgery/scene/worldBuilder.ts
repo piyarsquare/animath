@@ -1106,11 +1106,13 @@ export function buildBagInteriorScene(
 export function buildThroatInteriorScene(
   co: ThroatProfileCoeffs,
   isRP3: boolean,
+  pavilionWalls: boolean,
   mats: SurgeryMaterials,
 ): {
   scene: THREE.Scene;
   farPortalMat: THREE.MeshBasicMaterial;
   nearPortalMat: THREE.MeshBasicMaterial;
+  nakedSkyMat: THREE.MeshBasicMaterial | null;
 } {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(isRP3 ? 0x1a1328 : 0x161c28);
@@ -1122,19 +1124,44 @@ export function buildThroatInteriorScene(
   scene.add(waistLight);
 
   const L = co.halfLength;
-  // Build LatheGeometry profile along Y, then rotate onto Z axis (`z = -ell`)
+  const capR = Math.max(0.5, co.rOut * 0.99);
+  const farPortalMat = new THREE.MeshBasicMaterial({
+    color: isRP3 ? 0xd8c6ff : 0xdbeeff,
+    side: THREE.DoubleSide,
+  });
+  const nearPortalMat = new THREE.MeshBasicMaterial({
+    color: 0xf4ead8,
+    side: THREE.DoubleSide,
+  });
+
+  if (!pavilionWalls) {
+    // Naked-sphere mode: open-air 360-deg smooth lensed sky sphere + luminous gilded waist ring at ell = 0!
+    const nakedSkyMat = new THREE.MeshBasicMaterial({ color: 0xbad4ee, side: THREE.BackSide });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(Math.max(12, L * 4), 36, 24), nakedSkyMat);
+    sky.name = 'naked-throat-sky';
+    scene.add(sky);
+
+    const rWaist = Math.max(0.24, evalThroatRadius(co, 0).r);
+    const waistRing = new THREE.Mesh(
+      new THREE.TorusGeometry(rWaist, 0.045, 12, 48),
+      isRP3 ? mats.amethystTrim : mats.gildedGold,
+    );
+    scene.add(waistRing);
+
+    return { scene, farPortalMat, nearPortalMat, nakedSkyMat };
+  }
+
+  // Stone-room mode: full fluted ashlar masonry & bronze constricting curved tunnel
   const samples = 44;
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i <= samples; i++) {
     const t = i / samples;
     const ell = -L + 2 * L * t;
     const rPhys = evalThroatRadius(co, ell).r;
-    // Clamp minimum render radius gently to 0.26m so camera near-plane never clips the throat wall
     const r = Math.max(0.26, rPhys);
     pts.push(new THREE.Vector2(r, -ell));
   }
   const tunnelGeo = new THREE.LatheGeometry(pts, 36);
-  // Textured ashlar masonry tunnel so physical squeeze & depth read dramatically!
   const wallMat = new THREE.MeshStandardMaterial({
     map: mats.limestone.map,
     color: isRP3 ? 0x9b7cc4 : 0xd8c6a8,
@@ -1146,7 +1173,6 @@ export function buildThroatInteriorScene(
   tunnel.rotation.x = Math.PI * 0.5;
   scene.add(tunnel);
 
-  // Longitudinal bronze ribs tracing the curved constriction profile from Mouth A to Mouth B
   for (let k = 0; k < 8; k++) {
     const phi = (k / 8) * Math.PI * 2;
     const curvePts: THREE.Vector3[] = [];
@@ -1159,7 +1185,6 @@ export function buildThroatInteriorScene(
     scene.add(new THREE.Mesh(tubeGeo, isRP3 ? mats.amethystTrim : mats.bronze));
   }
 
-  // Bronze distance ribs along the constricting throat + luminous Gilded Waist Ring at ell = 0!
   const ribCount = 11;
   for (let i = 0; i < ribCount; i++) {
     const frac = -0.90 + (1.80 * i) / (ribCount - 1);
@@ -1182,26 +1207,15 @@ export function buildThroatInteriorScene(
     }
   }
 
-  // Luminous portal end-caps at ell = +L (z = -L, ahead) and ell = -L (z = +L, behind)
-  // Rendered with live cubemap shaders supplied by portalRenderer so you see the exterior world right through the tunnel!
-  const capR = Math.max(0.5, co.rOut * 0.99);
-  const farPortalMat = new THREE.MeshBasicMaterial({
-    color: isRP3 ? 0xd8c6ff : 0xdbeeff,
-    side: THREE.DoubleSide,
-  });
   const farCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), farPortalMat);
   farCap.position.z = -L;
   farCap.name = 'throat-far-cap';
   scene.add(farCap);
 
-  const nearPortalMat = new THREE.MeshBasicMaterial({
-    color: 0xf4ead8,
-    side: THREE.DoubleSide,
-  });
   const nearCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), nearPortalMat);
   nearCap.position.z = L;
   nearCap.name = 'throat-near-cap';
   scene.add(nearCap);
 
-  return { scene, farPortalMat, nearPortalMat };
+  return { scene, farPortalMat, nearPortalMat, nakedSkyMat: null };
 }

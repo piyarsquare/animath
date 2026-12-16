@@ -34,6 +34,7 @@ import {
   BAG_EXIT_SKY_FS,
   BAG_SPHERE_FS,
   MIRROR_BLIT_FS,
+  NAKED_THROAT_SKY_FS,
   PORTAL_WINDOW_FS,
   SKY_DOME_FS,
   SPHERE_PORTAL_FS,
@@ -1008,6 +1009,7 @@ describe('Grand Portal Arboretum (56m 7-Specimen Compositional Park)', () => {
       ['BAG_EXIT_SKY_FS', BAG_EXIT_SKY_FS],
       ['MIRROR_BLIT_FS', MIRROR_BLIT_FS],
       ['THROAT_CAP_FS', THROAT_CAP_FS],
+      ['NAKED_THROAT_SKY_FS', NAKED_THROAT_SKY_FS],
     ];
     for (const [name, src] of shaders) {
       const lines = src.trim().split('\n').length;
