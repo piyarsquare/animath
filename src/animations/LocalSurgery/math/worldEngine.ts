@@ -597,15 +597,16 @@ export class LocalSurgeryWorld {
     const fwd = len3(fwdRaw) > 1e-5 ? norm3(fwdRaw) : ([0, 0, -1] as Vec3);
     const rRaw: Vec3 = [frame.right[0], 0, frame.right[2]];
     const right = len3(rRaw) > 1e-5 ? norm3(rRaw) : ([1, 0, 0] as Vec3);
+    const inverted = frame.up[1] < -0.2;
     const floorY = this.kind === 'screw'
       ? screwStoryIndex(pos[1], EYE_HEIGHT, this.screwCfg.burgersH) * this.screwCfg.burgersH
-      : 0;
+      : (this.kind === 'rp3' && inverted ? 2 * EYE_HEIGHT : 0);
     const marker: PlacedMarker = {
       id: this.nextMarkerId++,
       pos: [pos[0], floorY, pos[2]],
       fwd,
       right,
-      up: [0, 1, 0],
+      up: [0, this.kind === 'rp3' && inverted ? -1 : 1, 0],
       handedness: frameHandedness(frame),
       sheet: this.sheet,
       scale: this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0,
@@ -634,7 +635,11 @@ export class LocalSurgeryWorld {
 
     const scale = this.kind === 'scale-portal' || this.kind === 'arboretum' ? this.walkerScale : 1.0;
     const margin = 0.35 * Math.min(1.0, Math.max(0.35, scale));
-    const halfBound = this.kind === 'arboretum' ? this.arboretumCfg.parkHalf : COURTYARD_HALF;
+    const halfBound = this.kind === 'arboretum'
+      ? this.arboretumCfg.parkHalf
+      : this.kind === 'rp3'
+        ? 16.0
+        : COURTYARD_HALF;
 
     p[0] = Math.max(-halfBound + margin, Math.min(halfBound - margin, p[0]));
     p[2] = Math.max(-halfBound + margin, Math.min(halfBound - margin, p[2]));
@@ -648,6 +653,8 @@ export class LocalSurgeryWorld {
     }
     if (grounded) {
       p[1] = EYE_HEIGHT * scale;
+    } else if (this.kind === 'rp3') {
+      p[1] = Math.max(0.26, Math.min(2 * EYE_HEIGHT - 0.26, p[1]));
     } else {
       p[1] = Math.max(0.18 * scale, Math.min(14.0, p[1]));
     }
@@ -681,7 +688,17 @@ export class LocalSurgeryWorld {
       }
     }
 
-    const footprints = this.kind === 'arboretum' ? ARBORETUM_OBSTACLES : LANDMARK_FOOTPRINTS;
+    const rp3Columns: ReadonlyArray<[number, number, number, number]> = [
+      [-6.85, -5.95, -10.45, -9.55], [-6.85, -5.95, -4.05, -3.15],
+      [-6.85, -5.95, 3.15, 4.05], [-6.85, -5.95, 9.55, 10.45],
+      [5.95, 6.85, -10.45, -9.55], [5.95, 6.85, -4.05, -3.15],
+      [5.95, 6.85, 3.15, 4.05], [5.95, 6.85, 9.55, 10.45],
+    ];
+    const footprints = this.kind === 'arboretum'
+      ? ARBORETUM_OBSTACLES
+      : this.kind === 'rp3'
+        ? rp3Columns
+        : LANDMARK_FOOTPRINTS;
     for (const [minX, maxX, minZ, maxZ] of footprints) {
       if (p[0] > minX - margin && p[0] < maxX + margin && p[2] > minZ - margin && p[2] < maxZ + margin) {
         const dxMin = Math.abs(p[0] - (minX - margin));

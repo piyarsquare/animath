@@ -606,6 +606,29 @@ export function buildArboretumWorld(
 
   // Specimens V, VI, VII: Engraved floor rings beneath the 3 floating curved spheres
   addSphereRingPedestal(sharedProps, cfg.rp3Center[0], cfg.rp3Center[2], cfg.sphereRadius, mats.amethystTrim, mats);
+  // Open-sided Classical Double-Deck Pergola Canopy (y = 3.12 m) over Specimen V (RP^3) so emerging
+  // upside down lands your feet on a real physical inlaid ceiling walkway instead of floating over empty sky!
+  const rx = cfg.rp3Center[0];
+  const rz = cfg.rp3Center[2];
+  const pW = 6.8;
+  const pD = 7.4;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      addCyl(sharedProps, 0.17, 0.20, 3.12, 12, rx + sx * (pW * 0.5 - 0.3), 1.56, rz + sz * (pD * 0.5 - 0.3), mats.creamMarble, true);
+    }
+  }
+  // Upper deck slab at y = 3.12 m (bottom face sits at y = 3.12 m = exact 2 * EYE_HEIGHT!)
+  addBox(sharedProps, pW, 0.24, pD, rx, 3.24, rz, mats.warmStone, true);
+  // Walkable jade-gold ceiling mosaic inlay facing downward at y = 3.118 m
+  const ceilDeck = new THREE.Mesh(new THREE.PlaneGeometry(pW - 0.35, pD - 0.35), mats.pavingSheet1);
+  ceilDeck.rotation.x = Math.PI * 0.5;
+  ceilDeck.position.set(rx, 3.115, rz);
+  sharedProps.add(ceilDeck);
+  const ceilRing = new THREE.Mesh(new THREE.TorusGeometry(cfg.sphereRadius + 0.12, 0.045, 10, 48), mats.amethystTrim);
+  ceilRing.rotation.x = Math.PI * 0.5;
+  ceilRing.position.set(rx, 3.09, rz);
+  sharedProps.add(ceilRing);
+
   addSphereRingPedestal(sharedProps, cfg.bagCenter[0], cfg.bagCenter[2], cfg.sphereRadius, mats.gildedGold, mats);
   addSphereRingPedestal(sharedProps, cfg.wormholeA[0], cfg.wormholeA[2], cfg.sphereRadius, mats.cobaltCeramic, mats);
   addSphereRingPedestal(sharedProps, cfg.wormholeB[0], cfg.wormholeB[2], cfg.sphereRadius, mats.cobaltCeramic, mats);
@@ -1218,4 +1241,246 @@ export function buildThroatInteriorScene(
   scene.add(nearCap);
 
   return { scene, farPortalMat, nearPortalMat, nakedSkyMat: null };
+}
+
+/**
+ * Build the enclosed Twin-Deck Classical Cloister Hall for standalone RP^3 Antipodal Sphere!
+ * Floor sits at y = 0.0 and a matching walkable emerald-marble ceiling deck sits at y = 3.12 m
+ * (exact midplane at EYE_HEIGHT = 1.56 m), with open sunlit clerestory side colonnades.
+ * Walking through the floating antipodal sphere flips you 180° onto the solid upper marble deck —
+ * completely eliminating "infinite sky beneath your feet" vertigo!
+ */
+export function buildRP3TwinDeckWorld(
+  center: [number, number, number],
+  radius: number,
+  mats: SurgeryMaterials,
+): THREE.Group {
+  const root = new THREE.Group();
+  const H = 16.5;
+  const ceilY = 3.12; // exact 2 * EYE_HEIGHT!
+
+  // Even interior cloister illumination so both lower and upper decks read brightly and warmly
+  for (const [lx, lz] of [[0, 7.5], [0, -7.5], [7.5, 0], [-7.5, 0]]) {
+    const pt = new THREE.PointLight(0xfff2dc, 18, 22, 1.3);
+    pt.position.set(lx, 1.56, lz);
+    root.add(pt);
+  }
+
+  // ── Lower Deck (y = 0, Warm Tuscan Travertine + Crimson Runner) ──
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), mats.pavingSheet0);
+  floor.rotation.x = -Math.PI * 0.5;
+  floor.receiveShadow = true;
+  root.add(floor);
+
+  const lowRun = new THREE.Mesh(new THREE.PlaneGeometry(3.0, H * 2 - 2.4), mats.terracotta);
+  lowRun.rotation.x = -Math.PI * 0.5;
+  lowRun.position.set(0, 0.012, 0);
+  root.add(lowRun);
+
+  const lowCompass = new THREE.Mesh(new THREE.CircleGeometry(2.0, 36), mats.compassRose);
+  lowCompass.rotation.x = -Math.PI * 0.5;
+  lowCompass.position.set(0, 0.018, 7.4);
+  root.add(lowCompass);
+
+  // ── Upper Deck (y = 3.12 m, Emerald-Jade & Gold Marble Walkway facing downward!) ──
+  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(H * 2, H * 2), mats.pavingSheet1);
+  ceil.rotation.x = Math.PI * 0.5;
+  ceil.position.y = ceilY;
+  root.add(ceil);
+
+  // Solid outer roof cap above ceiling so daylight comes strictly through side clerestory colonnades
+  const roof = new THREE.Mesh(new THREE.PlaneGeometry(H * 2 + 1, H * 2 + 1), mats.warmStone);
+  roof.rotation.x = -Math.PI * 0.5;
+  roof.position.y = ceilY + 0.16;
+  root.add(roof);
+
+  const upRun = new THREE.Mesh(new THREE.PlaneGeometry(3.0, H * 2 - 2.4), mats.jadeStone);
+  upRun.rotation.x = Math.PI * 0.5;
+  upRun.position.set(0, ceilY - 0.012, 0);
+  root.add(upRun);
+
+  const upCompass = new THREE.Mesh(new THREE.CircleGeometry(2.0, 36), mats.compassRose);
+  upCompass.rotation.x = Math.PI * 0.5;
+  upCompass.position.set(0, ceilY - 0.018, -7.4);
+  root.add(upCompass);
+
+  // Symmetric amethyst-inlaid rings directly beneath (y = 0) and above (y = 3.12) the RP^3 sphere!
+  addSphereRingPedestal(root, center[0], center[2], radius, mats.amethystTrim, mats);
+  const topRing = new THREE.Mesh(new THREE.TorusGeometry(radius + 0.12, 0.048, 10, 48), mats.amethystTrim);
+  topRing.rotation.x = Math.PI * 0.5;
+  topRing.position.set(center[0], ceilY - 0.05, center[2]);
+  root.add(topRing);
+
+  // Open Perimeter Clerestory Colonnade (waist-high stone balustrades on BOTH decks + tall marble columns,
+  // leaving bright open daylight strips along all four sides so the hall feels airy and grounded!)
+  for (const s of [-1, 1]) {
+    // Low perimeter curb on floor & matching inverted curb on ceiling
+    addBox(root, H * 2, 0.42, 0.36, 0, 0.21, s * (H - 0.18), mats.warmStone);
+    addBox(root, H * 2, 0.42, 0.36, 0, ceilY - 0.21, s * (H - 0.18), mats.darkSlate);
+    addBox(root, 0.36, 0.42, H * 2, s * (H - 0.18), 0.21, 0, mats.warmStone);
+    addBox(root, 0.36, 0.42, H * 2, s * (H - 0.18), ceilY - 0.21, 0, mats.darkSlate);
+  }
+  for (let p = -14; p <= 14; p += 5.6) {
+    for (const s of [-1, 1]) {
+      addCyl(root, 0.24, 0.24, ceilY, 12, p, ceilY * 0.5, s * (H - 0.3), mats.creamMarble, true);
+      addCyl(root, 0.24, 0.24, ceilY, 12, s * (H - 0.3), ceilY * 0.5, p, mats.creamMarble, true);
+    }
+  }
+
+  // Interior symmetrical colonnade bays (4 pairs of fluted columns flanking the central hall)
+  for (const x of [-6.4, 6.4]) {
+    for (const z of [-10.0, -3.6, 3.6, 10.0]) {
+      addCyl(root, 0.32, 0.32, ceilY, 16, x, ceilY * 0.5, z, mats.creamMarble, true);
+      addCyl(root, 0.44, 0.44, 0.22, 16, x, 0.11, z, mats.warmStone);
+      addCyl(root, 0.44, 0.44, 0.22, 16, x, ceilY - 0.11, z, mats.jadeStone);
+      const sc = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), mats.sconceGlow);
+      sc.position.set(x > 0 ? x - 0.42 : x + 0.42, ceilY * 0.5, z);
+      root.add(sc);
+    }
+  }
+
+  // Upright HELLO sign at North (readable upright!) AND Inverted HELLO sign beside it (readable upside down!)
+  const addDeckSign = (x: number, z: number, rotY: number, inverted: boolean, mat: THREE.Material) => {
+    const g = new THREE.Group();
+    g.position.set(x, inverted ? ceilY - 1.12 : 1.12, z);
+    g.rotation.y = rotY;
+    if (inverted) g.rotation.z = Math.PI;
+    addBox(g, 2.75, 1.38, 0.12, 0, 0, 0, mats.bronze);
+    const f = new THREE.Mesh(new THREE.PlaneGeometry(2.62, 1.28), mat);
+    f.position.z = 0.07;
+    g.add(f);
+    const b = new THREE.Mesh(new THREE.PlaneGeometry(2.62, 1.28), mat);
+    b.rotation.y = Math.PI;
+    b.position.z = -0.07;
+    g.add(b);
+    root.add(g);
+  };
+  addDeckSign(-2.4, -13.6, 0, false, mats.helloSign);
+  addDeckSign(2.4, -13.6, 0, true, mats.helloSign);
+  addDeckSign(2.4, 13.6, Math.PI, false, mats.helloSign);
+  addDeckSign(-2.4, 13.6, Math.PI, true, mats.helloSign);
+
+  // Side asymmetric banners: WEST clock & banner (upright) on West, EAST jade banner (inverted) on East
+  addDeckSign(-12.2, -1.5, Math.PI * 0.5, false, mats.clockDial);
+  addDeckSign(12.2, 1.5, -Math.PI * 0.5, true, mats.eastBanner);
+
+  return root;
+}
+
+export interface ChiralAvatarHandle {
+  group: THREE.Group;
+  extraMaterials: THREE.Material[];
+  setChiralFlip: (flipped: boolean) => void;
+}
+
+/**
+ * Crafted chiral third-person brass explorer avatar (matching Solid Worlds!):
+ *   - Origin (0, 0, 0) sits at EYE_HEIGHT (1.56 m above feet at y = -1.56)
+ *   - Faces local -Z with an ivory directional pointer nose
+ *   - Unmistakable chiral shoulders: CYAN LEFT (-X) and MAGENTA RIGHT (+X)
+ *   - Ground contact shadow ring right beneath the feet at y = -1.545
+ */
+export function buildChiralAvatar(mats: SurgeryMaterials): ChiralAvatarHandle {
+  const group = new THREE.Group();
+  const extraMaterials: THREE.Material[] = [];
+
+  const walnutMat = new THREE.MeshStandardMaterial({ color: 0x5c361c, roughness: 0.55, metalness: 0.08 });
+  const ivoryMat = new THREE.MeshStandardMaterial({ color: 0xf6edd8, roughness: 0.22, metalness: 0.06 });
+  const leftCyanMat = new THREE.MeshStandardMaterial({
+    color: 0x2fd4f4,
+    emissive: 0x0b4c5e,
+    emissiveIntensity: 0.35,
+    roughness: 0.24,
+    metalness: 0.12,
+  });
+  const rightMagentaMat = new THREE.MeshStandardMaterial({
+    color: 0xec4894,
+    emissive: 0x5c1038,
+    emissiveIntensity: 0.35,
+    roughness: 0.24,
+    metalness: 0.12,
+  });
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: 0x1a1510,
+    transparent: true,
+    opacity: 0.28,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  extraMaterials.push(walnutMat, ivoryMat, leftCyanMat, rightMagentaMat, shadowMat);
+
+  // Turned brass pawn body (feet at y = -1.56 up into neck at y = -0.52, zero gap into head!)
+  const bodyPts = [
+    new THREE.Vector2(0.002, -1.555),
+    new THREE.Vector2(0.24, -1.555),
+    new THREE.Vector2(0.22, -1.47),
+    new THREE.Vector2(0.16, -1.24),
+    new THREE.Vector2(0.145, -0.82),
+    new THREE.Vector2(0.09, -0.60),
+    new THREE.Vector2(0.08, -0.48),
+  ];
+  const body = new THREE.Mesh(new THREE.LatheGeometry(bodyPts, 24), mats.gildedGold);
+  body.castShadow = true;
+  group.add(body);
+
+  // Raised walnut collar ring proud of the brass torso
+  const collarPts = [
+    new THREE.Vector2(0.145, -0.82),
+    new THREE.Vector2(0.195, -0.76),
+    new THREE.Vector2(0.185, -0.69),
+    new THREE.Vector2(0.105, -0.63),
+  ];
+  const collar = new THREE.Mesh(new THREE.LatheGeometry(collarPts, 24), walnutMat);
+  group.add(collar);
+
+  // Brass head seated directly onto the neck (center y = -0.44, top at y = -0.27 -> graceful 1.29 m explorer!)
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.175, 20, 16), mats.gildedGold);
+  head.position.set(0, -0.44, 0);
+  head.castShadow = true;
+  group.add(head);
+
+  // Ivory forward nose pointer (-Z)
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.075, 0.24, 14), ivoryMat);
+  nose.rotation.x = -Math.PI * 0.5;
+  nose.position.set(0, -0.44, -0.22);
+  group.add(nose);
+
+  // Unmistakable chiral shoulder orbs: CYAN LEFT (-X) and MAGENTA RIGHT (+X)
+  const leftOrb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), leftCyanMat);
+  leftOrb.position.set(-0.27, -0.84, 0);
+  group.add(leftOrb);
+
+  const rightOrb = new THREE.Mesh(new THREE.SphereGeometry(0.105, 16, 12), rightMagentaMat);
+  rightOrb.position.set(0.27, -0.84, 0);
+  group.add(rightOrb);
+
+  // Asymmetric left-hand cyan baton + right-hand magenta ring (extra unmistakable chirality!)
+  const baton = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.28, 10), leftCyanMat);
+  baton.rotation.z = 0.45;
+  baton.position.set(-0.36, -1.03, -0.06);
+  group.add(baton);
+
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.085, 0.022, 8, 20), rightMagentaMat);
+  ring.position.set(0.36, -1.03, -0.06);
+  group.add(ring);
+
+  // Ground contact shadow right under the feet
+  const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.32, 24), shadowMat);
+  shadow.rotation.x = -Math.PI * 0.5;
+  shadow.position.set(0, -1.548, 0);
+  group.add(shadow);
+
+  let isFlipped = false;
+  const setChiralFlip = (flipped: boolean) => {
+    if (flipped === isFlipped) return;
+    isFlipped = flipped;
+    const s = flipped ? -1 : 1;
+    leftOrb.position.x = -0.27 * s;
+    rightOrb.position.x = 0.27 * s;
+    baton.position.x = -0.36 * s;
+    baton.rotation.z = 0.45 * s;
+    ring.position.x = 0.36 * s;
+  };
+
+  return { group, extraMaterials, setChiralFlip };
 }

@@ -139,12 +139,17 @@ export default function LocalSurgery() {
   const [showRayFan, setShowRayFan] = useState<boolean>(true);
   const [lookId, setLookId] = useState<SurgeryLookId>(() =>
     bootLook === 'golden' || bootLook === 'twilight' || bootLook === 'afternoon' ? bootLook : 'afternoon');
+  const [thirdPerson, setThirdPerson] = useState<boolean>(() => pStr(boot, 'cam', 'third') !== 'first');
+  const [camDist, setCamDist] = useState<number>(() => {
+    const v = pNum(boot, 'camd', NaN);
+    return Number.isFinite(v) ? Math.max(2.0, Math.min(5.5, v)) : 4.3;
+  });
   const [lensMm, setLensMm] = useState<number>(() => {
     const v = pNum(boot, 'lens', NaN);
-    return Number.isFinite(v) ? Math.max(20, Math.min(65, v)) : 26;
+    return Number.isFinite(v) ? Math.max(20, Math.min(65, v)) : 34;
   });
   const [grounded, setGrounded] = useState<boolean>(true);
-  const [moveSpeed, setMoveSpeed] = usePersistentState(pk('speed'), 4.2);
+  const [moveSpeed, setMoveSpeed] = usePersistentState(pk('speed-v2'), 3.4);
   const [qualitySetting, setQualitySetting] = useState<QualitySetting>(() => {
     const q = pNum(boot, 'quality', NaN);
     if (q === 0 || q === 1 || q === 2 || q === 3) return q;
@@ -214,6 +219,8 @@ export default function LocalSurgery() {
   const [, setDiagVersion] = useState(0);
 
   const lookRef = useRef(lookId);
+  const thirdPersonRef = useRef(thirdPerson);
+  const camDistRef = useRef(camDist);
   const lensRef = useRef(lensMm);
   const groundedRef = useRef(grounded);
   const speedRef = useRef(moveSpeed);
@@ -223,8 +230,11 @@ export default function LocalSurgery() {
   const keysRef = useRef<Record<MoveKey, boolean>>({
     fwd: false, back: false, left: false, right: false, up: false, down: false,
   });
+  const velRef = useRef<{ fwd: number; strafe: number; rise: number }>({ fwd: 0, strafe: 0, rise: 0 });
 
   useEffect(() => { lookRef.current = lookId; dirtyRef.current = true; }, [lookId]);
+  useEffect(() => { thirdPersonRef.current = thirdPerson; dirtyRef.current = true; }, [thirdPerson]);
+  useEffect(() => { camDistRef.current = camDist; dirtyRef.current = true; }, [camDist]);
   useEffect(() => { lensRef.current = lensMm; dirtyRef.current = true; }, [lensMm]);
   useEffect(() => { groundedRef.current = grounded; dirtyRef.current = true; }, [grounded]);
   useEffect(() => { speedRef.current = moveSpeed; }, [moveSpeed]);
@@ -277,6 +287,7 @@ export default function LocalSurgery() {
   }, [scaleFactor, refreshDiagnostics]);
 
   const handleSelectAnomaly = useCallback((next: AnomalyKind) => {
+    velRef.current = { fwd: 0, strafe: 0, rise: 0 };
     setAnomalyKind(next);
     const w = worldRef.current;
     if (!w) return;
@@ -307,6 +318,7 @@ export default function LocalSurgery() {
   }, [refreshDiagnostics]);
 
   const handleJumpArboretum = useCallback((id: ArboretumSpecimenId) => {
+    velRef.current = { fwd: 0, strafe: 0, rise: 0 };
     const w = worldRef.current;
     if (!w) return;
     w.jumpToArboretumWaypoint(id);
@@ -314,6 +326,7 @@ export default function LocalSurgery() {
   }, [refreshDiagnostics]);
 
   const handleRecenter = useCallback(() => {
+    velRef.current = { fwd: 0, strafe: 0, rise: 0 };
     const w = worldRef.current;
     if (!w) return;
     w.setAnomalyKind(w.anomalyKind);
@@ -349,6 +362,7 @@ export default function LocalSurgery() {
     };
     const onBlur = () => {
       for (const k of Object.keys(keysRef.current) as MoveKey[]) keysRef.current[k] = false;
+      velRef.current = { fwd: 0, strafe: 0, rise: 0 };
     };
     window.addEventListener('keydown', onDown);
     window.addEventListener('keyup', onUp);
@@ -416,13 +430,22 @@ export default function LocalSurgery() {
       const fwdIn = (k.fwd ? 1 : 0) - (k.back ? 1 : 0);
       const strafeIn = (k.right ? 1 : 0) - (k.left ? 1 : 0);
       const riseIn = (k.up ? 1 : 0) - (k.down ? 1 : 0);
-      const moving = fwdIn !== 0 || strafeIn !== 0 || riseIn !== 0;
+      // Smooth exponential acceleration & deceleration eliminates sudden optical-flow jolts
+      const vel = velRef.current;
+      const ease = 1 - Math.exp(-11 * dt);
+      vel.fwd += (fwdIn - vel.fwd) * ease;
+      vel.strafe += (strafeIn - vel.strafe) * ease;
+      vel.rise += (riseIn - vel.rise) * ease;
+      if (fwdIn === 0 && Math.abs(vel.fwd) < 0.005) vel.fwd = 0;
+      if (strafeIn === 0 && Math.abs(vel.strafe) < 0.005) vel.strafe = 0;
+      if (riseIn === 0 && Math.abs(vel.rise) < 0.005) vel.rise = 0;
+      const moving = vel.fwd !== 0 || vel.strafe !== 0 || vel.rise !== 0;
       if (moving) {
         world.step({
           dt,
-          fwd: fwdIn,
-          strafe: strafeIn,
-          rise: riseIn,
+          fwd: vel.fwd,
+          strafe: vel.strafe,
+          rise: vel.rise,
           speed: speedRef.current,
           grounded: groundedRef.current,
         });
@@ -442,7 +465,14 @@ export default function LocalSurgery() {
       dirtyRef.current = false;
 
       const drawT0 = performance.now();
-      engine.render(world, lookRef.current, lensRef.current, showCritRingRef.current);
+      engine.render(
+        world,
+        lookRef.current,
+        lensRef.current,
+        showCritRingRef.current,
+        thirdPersonRef.current,
+        camDistRef.current,
+      );
       const drawMs = performance.now() - drawT0;
 
       if (renderedAnyFrame && qualitySettingRef.current === 'auto' && moving) {
@@ -729,7 +759,7 @@ export default function LocalSurgery() {
           />
           <Checkbox label="Photon sphere ring (b = rₘᵢₙ)" checked={showCritRing} onChange={setShowCritRing} />
           <Note>
-            One floating sphere glued antipodally (<strong>G = −Id</strong>, orientable). Walk straight in to emerge <strong>upside down</strong>; cross twice to return upright.
+            Enclosed <strong>Twin-Deck Cloister Hall</strong> (travertine floor &amp; matching emerald-marble ceiling deck at 3.12 m). Walk straight through the antipodal sphere (<strong>G = −Id</strong>) to land solidly upside down on the upper deck; cross twice to return to the lower floor.
           </Note>
         </>
       )}
@@ -861,6 +891,26 @@ export default function LocalSurgery() {
 
   const viewNode = (
     <>
+      <Pills
+        label="Camera"
+        options={[
+          { value: 'third', label: 'Third person' },
+          { value: 'first', label: 'First person' },
+        ]}
+        value={thirdPerson ? 'third' : 'first'}
+        onChange={(v) => setThirdPerson(v === 'third')}
+      />
+      {thirdPerson && (
+        <Slider
+          label="Avatar distance"
+          value={camDist}
+          min={2.0}
+          max={5.5}
+          step={0.1}
+          onChange={setCamDist}
+          format={(v) => `${v.toFixed(1)} m`}
+        />
+      )}
       <Select
         label="Lighting"
         value={lookId}
@@ -931,7 +981,7 @@ export default function LocalSurgery() {
 
   const sections: SectionDef[] = [
     { id: 'chamber', title: 'Anomaly', arch: 'subject', node: chamberNode, estHeight: 370 },
-    { id: 'view', title: 'Lighting', arch: 'view', node: viewNode, estHeight: 160 },
+    { id: 'view', title: 'Camera & light', arch: 'view', node: viewNode, estHeight: 240 },
     { id: 'walk', title: 'Explore', arch: 'drive', node: walkNode, estHeight: 200 },
     { id: 'diagnostic', title: 'Diagnostic', arch: 'readout', node: diagnosticNode, estHeight: 560 },
     { id: 'quality', title: 'Detail', arch: 'quality', node: qualityNode, estHeight: 140 },
@@ -970,7 +1020,7 @@ export default function LocalSurgery() {
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
-          <div className="ls-reticle" aria-hidden="true" />
+          {!thirdPerson && <div className="ls-reticle" aria-hidden="true" />}
           <div className={`ls-pad ${phone ? 'is-phone' : ''}`} aria-label="Movement pad">
             <span />
             <button type="button" aria-label="Forward" {...holdKey('fwd')}>▲</button>
@@ -1018,6 +1068,9 @@ export default function LocalSurgery() {
       <Workspace
         appId="local-surgery"
         title="Local Surgery"
+        modes={phone ? undefined : [{ id: 'third', label: 'Third person' }, { id: 'first', label: 'First person' }]}
+        activeMode={thirdPerson ? 'third' : 'first'}
+        onModeChange={(id) => setThirdPerson(id === 'third')}
         sections={sections}
         views={views}
         immersive
