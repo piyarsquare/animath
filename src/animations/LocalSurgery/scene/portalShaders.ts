@@ -365,3 +365,120 @@ void main() {
   #include <colorspace_fragment>
 }
 `;
+
+/**
+ * Live-portal curved sphere shader for RP^3 and Mirror Wormhole:
+ * When uUseLive > 0.5 (main view), samples the live 3D Space-Between throat render
+ * (with subtle radial distortion that smoothly vanishes to 0.000 at entry so crossing r = R
+ * has ZERO visual jump). When uUseLive < 0.5 (e.g. viewed through another sheet's portal),
+ * falls back cleanly to per-sheet CubeMaps so multi-sheet reflections stay 100% accurate.
+ */
+export const THROAT_SPHERE_FS = /* glsl */ `
+precision highp float;
+uniform sampler2D uLiveTex;
+uniform samplerCube uInnerCube;
+uniform samplerCube uOuterCube;
+uniform vec2 uViewport;
+uniform vec3 uCamPos;
+uniform vec3 uSphereCenter;
+uniform vec3 uGluing;
+uniform vec3 uAccent;
+uniform float uRadius;
+uniform float uCritRatio;
+uniform float uShowCritRing;
+uniform float uUseLive;
+uniform float uFlipX;
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+
+void main() {
+  vec3 N = normalize(vWorldNormal);
+  vec3 V = normalize(uCamPos - vWorldPos);
+  vec3 I = -V;
+  vec3 A = normalize(uCamPos - uSphereCenter);
+
+  float camDist = length(uCamPos - uSphereCenter);
+  float approach = smoothstep(uRadius + 0.02, uRadius + 2.3, camDist);
+  float crit = mix(0.997, clamp(uCritRatio, 0.16, 0.94), uUseLive > 0.5 ? approach : 1.0);
+
+  float cosInc = clamp(dot(N, V), 0.0, 1.0);
+  float b = sqrt(max(0.0, 1.0 - cosInc * cosInc));
+
+  vec3 T = I - dot(I, N) * N;
+  float tLen = length(T);
+  vec3 tHat = tLen > 1e-4 ? (T / tLen) : vec3(1.0, 0.0, 0.0);
+
+  vec3 col;
+  if (b < crit) {
+    float u = b / crit;
+    if (uUseLive > 0.5) {
+      vec2 suv = gl_FragCoord.xy / max(uViewport, vec2(1.0));
+      if (uFlipX > 0.5) suv.x = 1.0 - suv.x;
+      vec2 centered = suv - vec2(0.5);
+      float lensPull = 1.0 - (1.0 - crit) * 0.14 * pow(u, 2.2) * approach;
+      vec2 sampleUv = clamp(vec2(0.5) + centered * lensPull, vec2(0.001), vec2(0.999));
+      col = texture2D(uLiveTex, sampleUv).rgb;
+      float rimSoft = smoothstep(0.78, 1.0, u) * approach;
+      col = mix(col, col * 0.74 + uAccent * 0.22, rimSoft * 0.34);
+    } else {
+      float bend = (1.0 - crit) * 1.15 * pow(u, 2.2);
+      vec3 dirIn = normalize(I * cos(bend) + tHat * sin(bend));
+      vec3 axis = normalize(mix(A, N, 0.12 + 0.50 * (1.0 - crit) * u));
+      vec3 refl = dirIn - 2.0 * dot(dirIn, axis) * axis;
+      col = textureCube(uInnerCube, normalize(uGluing * refl)).rgb;
+      float rimDark = smoothstep(0.76, 1.0, u);
+      col = mix(col, col * 0.56 + uAccent * 0.24, rimDark * 0.50);
+    }
+  } else {
+    float w = clamp((b - crit) / max(0.04, 1.0 - crit), 0.0, 1.0);
+    float defl = 1.50 * pow(1.0 - w, 1.75) * (1.0 - crit * 0.45);
+    vec3 dirOut = normalize(I * cos(defl) - tHat * sin(defl));
+    col = textureCube(uOuterCube, dirOut).rgb;
+    float fres = pow(1.0 - cosInc, 3.2);
+    col = mix(col, uAccent * 1.15 + vec3(0.14), fres * 0.32);
+  }
+
+  float fade = uUseLive > 0.5 ? approach : 1.0;
+  float ringDist = abs(b - crit);
+  float subtleHalo = exp(-ringDist * ringDist * 1400.0) * 0.20 * fade;
+  float critRing = uShowCritRing > 0.5 ? exp(-ringDist * ringDist * 2600.0) * 0.95 * fade : 0.0;
+  col += mix(uAccent, vec3(1.0, 0.86, 0.42), 0.6) * (subtleHalo + critRing);
+  col += uAccent * pow(1.0 - cosInc, 4.5) * 0.20 * fade;
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+/**
+ * Live 3D exit/entry portal shader for the ends of the Space-Between throat gallery.
+ * Samples the perspective-matched live exterior render with subtle radial curvature
+ * distortion (uDistort) that decays smoothly to 0.000 at exit for pixel-exact continuity.
+ */
+export const LIVE_THROAT_CAP_FS = /* glsl */ `
+precision highp float;
+uniform sampler2D uPortalTex;
+uniform vec2 uViewport;
+uniform float uFlipX;
+uniform float uDistort;
+uniform vec3 uRimTint;
+uniform float uRimStrength;
+varying vec2 vUv;
+
+void main() {
+  vec2 suv = gl_FragCoord.xy / max(uViewport, vec2(1.0));
+  if (uFlipX > 0.5) suv.x = 1.0 - suv.x;
+  vec2 centered = suv - vec2(0.5);
+  float r2 = dot(centered, centered);
+  vec2 sampleUv = clamp(vec2(0.5) + centered * (1.0 - uDistort * r2), vec2(0.001), vec2(0.999));
+  vec3 col = texture2D(uPortalTex, sampleUv).rgb;
+
+  float edge = smoothstep(0.84, 0.995, length(vUv - vec2(0.5)) * 2.0);
+  col = mix(col, uRimTint, edge * uRimStrength);
+
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;

@@ -24,6 +24,7 @@ import { ARBORETUM_WAYPOINTS, type ArboretumSpecimenId } from './math/arboretumA
 import { traceWorldRayFan, type TracedFanRay } from './math/rayFan';
 import { SURGERY_LOOKS, type SurgeryLookId } from './scene/looks';
 import { LocalSurgeryRenderer } from './scene/portalRenderer';
+import { throatVisualHalfLen } from './scene/worldBuilder';
 import DiagnosticView from './DiagnosticView';
 import explainerText from './EXPLAINER.md?raw';
 import './LocalSurgery.css';
@@ -441,12 +442,23 @@ export default function LocalSurgery() {
       if (riseIn === 0 && Math.abs(vel.rise) < 0.005) vel.rise = 0;
       const moving = vel.fwd !== 0 || vel.strafe !== 0 || vel.rise !== 0;
       if (moving) {
+        // Match visual stride speed 1:1 through the spacious 7.2 m Space-Between throat gallery!
+        let stepSpeed = speedRef.current;
+        const st = world.getState();
+        if (st.chart.kind === 'throat' && !st.chart.anomalyId.includes('bag')) {
+          const isRP3 = st.chart.anomalyId.includes('rp3');
+          const isArb = st.chart.anomalyId.startsWith('arb');
+          const co = isRP3
+            ? (isArb ? world.arbRp3.coeffs : world.rp3.coeffs)
+            : (isArb ? world.arbWormhole.coeffs : world.wormhole.coeffs);
+          stepSpeed *= co.halfLength / Math.max(co.halfLength, throatVisualHalfLen(co));
+        }
         world.step({
           dt,
           fwd: vel.fwd,
           strafe: vel.strafe,
           rise: vel.rise,
-          speed: speedRef.current,
+          speed: stepSpeed,
           grounded: groundedRef.current,
         });
         dirtyRef.current = true;
@@ -536,7 +548,7 @@ export default function LocalSurgery() {
     const dy = e.clientY - d.y;
     d.x = e.clientX;
     d.y = e.clientY;
-    worldRef.current?.look(-dx * 0.0045, -dy * 0.0042);
+    worldRef.current?.look(-dx * 0.0032, -dy * 0.0030);
     markDirty();
   }, [markDirty]);
 

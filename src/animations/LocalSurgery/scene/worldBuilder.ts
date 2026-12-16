@@ -606,27 +606,84 @@ export function buildArboretumWorld(
 
   // Specimens V, VI, VII: Engraved floor rings beneath the 3 floating curved spheres
   addSphereRingPedestal(sharedProps, cfg.rp3Center[0], cfg.rp3Center[2], cfg.sphereRadius, mats.amethystTrim, mats);
-  // Open-sided Classical Double-Deck Pergola Canopy (y = 3.12 m) over Specimen V (RP^3) so emerging
-  // upside down lands your feet on a real physical inlaid ceiling walkway instead of floating over empty sky!
+  // Airy Botanical Crystal-and-Gold Conservatory Skywalk Lattice at y = 3.12 m (exact 2 * EYE_HEIGHT)
+  // spanning the entire walkable specimen park (x in [-24, 24], z in [-22, 20.5]):
+  //   - Upright: bright sunlit blue sky streams cleanly through translucent crystal skylights!
+  //   - Inverted (after Specimen V RP^3): warm bounced-light marble beams, gilded ribs, and frosted
+  //     emerald-glass skywalk avenues support your feet everywhere across the Arboretum!
+  const skyY = 3.12;
   const rx = cfg.rp3Center[0];
   const rz = cfg.rp3Center[2];
-  const pW = 6.8;
-  const pD = 7.4;
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      addCyl(sharedProps, 0.17, 0.20, 3.12, 12, rx + sx * (pW * 0.5 - 0.3), 1.56, rz + sz * (pD * 0.5 - 0.3), mats.creamMarble, true);
+  const skyGlassMat = new THREE.MeshStandardMaterial({
+    color: 0xe6f4f8,
+    emissive: 0x3b4e5a,
+    emissiveIntensity: 0.25,
+    roughness: 0.22,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.14,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const skyBeamMat = new THREE.MeshStandardMaterial({
+    color: 0xdac8a6,
+    emissive: 0x5c4f3b,
+    emissiveIntensity: 0.42,
+    roughness: 0.48,
+    metalness: 0.22,
+  });
+  const skyWalkStripMat = new THREE.MeshStandardMaterial({
+    color: 0x62b898,
+    emissive: 0x265c4a,
+    emissiveIntensity: 0.48,
+    roughness: 0.34,
+    metalness: 0.10,
+    transparent: true,
+    opacity: 0.46,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const skyGlass = new THREE.Mesh(new THREE.PlaneGeometry(48.0, 42.5), skyGlassMat);
+  skyGlass.rotation.x = Math.PI * 0.5;
+  skyGlass.position.set(0, skyY, -0.75);
+  sharedProps.add(skyGlass);
+
+  // Slender sunlit limestone-and-gold conservatory ceiling grid rafters (bottom flush at y = 3.12 m)
+  const xsGrid = [-24.0, -18.5, -11.5, -6.4, -1.6, 1.6, 6.4, 11.5, 18.5, 24.0];
+  const zsGrid = [-22.0, -15.5, -9.2, -5.2, -1.2, 4.4, 10.2, 15.6, 20.5];
+  for (const gx of xsGrid) {
+    addBox(sharedProps, 0.11, 0.11, 42.5, gx, skyY + 0.055, -0.75, skyBeamMat);
+  }
+  for (const gz of zsGrid) {
+    addBox(sharedProps, 48.0, 0.11, 0.11, 0, skyY + 0.055, gz, skyBeamMat);
+  }
+  // Perimeter conservatory marble columns carrying the overhead skywalk lattice
+  for (const gx of [-23.8, -11.5, 0, 11.5, 23.8]) {
+    for (const gz of [-21.8, 20.3]) {
+      addCyl(sharedProps, 0.18, 0.21, skyY, 10, gx, skyY * 0.5, gz, mats.creamMarble, true);
     }
   }
-  // Upper deck slab at y = 3.12 m (bottom face sits at y = 3.12 m = exact 2 * EYE_HEIGHT!)
-  addBox(sharedProps, pW, 0.24, pD, rx, 3.24, rz, mats.warmStone, true);
-  // Walkable jade-gold ceiling mosaic inlay facing downward at y = 3.118 m
-  const ceilDeck = new THREE.Mesh(new THREE.PlaneGeometry(pW - 0.35, pD - 0.35), mats.pavingSheet1);
-  ceilDeck.rotation.x = Math.PI * 0.5;
-  ceilDeck.position.set(rx, 3.115, rz);
-  sharedProps.add(ceilDeck);
+  for (const gz of [-9.2, 4.4]) {
+    for (const gx of [-23.8, 23.8]) {
+      addCyl(sharedProps, 0.18, 0.21, skyY, 10, gx, skyY * 0.5, gz, mats.creamMarble, true);
+    }
+  }
+  // Translucent sunlit emerald-glass inverted promenade strips along the axial galleries at y = 3.12 m
+  const upStripN = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 40.0), skyWalkStripMat);
+  upStripN.rotation.x = Math.PI * 0.5;
+  upStripN.position.set(rx, skyY - 0.008, -0.75);
+  sharedProps.add(upStripN);
+  const upStripC = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 40.0), skyWalkStripMat);
+  upStripC.rotation.x = Math.PI * 0.5;
+  upStripC.position.set(0, skyY - 0.008, -0.75);
+  sharedProps.add(upStripC);
+  const upStripE = new THREE.Mesh(new THREE.PlaneGeometry(46.0, 2.2), skyWalkStripMat);
+  upStripE.rotation.x = Math.PI * 0.5;
+  upStripE.position.set(0, skyY - 0.008, rz);
+  sharedProps.add(upStripE);
   const ceilRing = new THREE.Mesh(new THREE.TorusGeometry(cfg.sphereRadius + 0.12, 0.045, 10, 48), mats.amethystTrim);
   ceilRing.rotation.x = Math.PI * 0.5;
-  ceilRing.position.set(rx, 3.09, rz);
+  ceilRing.position.set(rx, skyY - 0.04, rz);
   sharedProps.add(ceilRing);
 
   addSphereRingPedestal(sharedProps, cfg.bagCenter[0], cfg.bagCenter[2], cfg.sphereRadius, mats.gildedGold, mats);
@@ -1121,10 +1178,92 @@ export function buildBagInteriorScene(
   return scene;
 }
 
+/** Generous visual half-length of the 3D "Space Between" curved throat gallery (7.2 m total walk-through!). */
+export const THROAT_VISUAL_HALF_LEN = 3.6;
+
+export function throatVisualHalfLen(co: ThroatProfileCoeffs): number {
+  return Math.max(THROAT_VISUAL_HALF_LEN, co.halfLength * 1.4);
+}
+
+/** Build a smooth curved ribbon strip hugging the inner throat profile with quintic-eased helical twist. */
+function makeHelicalRibbonGeo(
+  co: ThroatProfileCoeffs,
+  Lvis: number,
+  baseAngle: number,
+  twistRad: number,
+  halfWidthRad: number,
+  segsZ = 48,
+  segsW = 6,
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  for (let iz = 0; iz <= segsZ; iz++) {
+    const u = iz / segsZ; // 0 at entry (+Lvis) -> 1 at exit (-Lvis)
+    const z = Lvis * (1 - 2 * u);
+    const ell = -co.halfLength * (1 - 2 * u);
+    const r = Math.max(0.50, evalThroatRadius(co, ell).r) - 0.025;
+    // Quintic smootherstep: zero twist velocity & zero acceleration at both mouths!
+    const w = u * u * u * (u * (u * 6 - 15) + 10);
+    const centerAng = baseAngle + twistRad * w;
+    for (let iw = 0; iw <= segsW; iw++) {
+      const v = iw / segsW;
+      const ang = centerAng + (v * 2 - 1) * halfWidthRad;
+      pos.push(Math.cos(ang) * r, Math.sin(ang) * r, z);
+      uv.push(v, u * 4.0);
+    }
+  }
+  const stride = segsW + 1;
+  for (let iz = 0; iz < segsZ; iz++) {
+    for (let iw = 0; iw < segsW; iw++) {
+      const a = iz * stride + iw;
+      const b = (iz + 1) * stride + iw;
+      const c = (iz + 1) * stride + iw + 1;
+      const d = iz * stride + iw + 1;
+      idx.push(a, b, c, a, c, d);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/** Build an open-front hollow circular sleeve geometry for anti-clip live exit/entry throat portals. */
+function makeThroatDiskSleeveGeo(r: number, segs = 48): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    const c0 = Math.cos(a0);
+    const s0 = Math.sin(a0);
+    const c1 = Math.cos(a1);
+    const s1 = Math.sin(a1);
+    pos.push(0, 0, -1, r * c0, r * s0, -1, r * c1, r * s1, -1);
+    uv.push(0.5, 0.5, 0.5 + 0.5 * c0, 0.5 + 0.5 * s0, 0.5 + 0.5 * c1, 0.5 + 0.5 * s1);
+    pos.push(
+      r * c0, r * s0, 0,
+      r * c0, r * s0, -1,
+      r * c1, r * s1, -1,
+      r * c0, r * s0, 0,
+      r * c1, r * s1, -1,
+      r * c1, r * s1, 0,
+    );
+    uv.push(0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 /**
- * Build the real 3D constricting curved Ellis-throat chamber for walking inside
- * a Mirror Wormhole or RP^3 Antipodal Sphere (`ell in [-L, +L]`).
- * Uses `THREE.LatheGeometry` built directly from `evalThroatRadius(co, ell).r`!
+ * Build the spacious, luminous 3D "Space Between" curved peristyle gallery for walking through
+ * an RP^3 Antipodal Sphere or Mirror Wormhole (`z in [-Lvis, +Lvis]`, 7.2 m proper walk-through!).
  */
 export function buildThroatInteriorScene(
   co: ThroatProfileCoeffs,
@@ -1136,18 +1275,24 @@ export function buildThroatInteriorScene(
   farPortalMat: THREE.MeshBasicMaterial;
   nearPortalMat: THREE.MeshBasicMaterial;
   nakedSkyMat: THREE.MeshBasicMaterial | null;
+  rp3Ribbons: THREE.Group | null;
+  extraMaterials: THREE.Material[];
+  visualHalfLen: number;
 } {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(isRP3 ? 0x1a1328 : 0x161c28);
+  scene.background = new THREE.Color(isRP3 ? 0x2a243c : 0x223040);
+  const extraMaterials: THREE.Material[] = [];
 
-  const hemi = new THREE.HemisphereLight(0xf2e4cc, 0x3b2f26, 1.25);
+  const hemi = new THREE.HemisphereLight(0xf6efe4, 0x5c5045, 0.90);
   scene.add(hemi);
-  const waistLight = new THREE.PointLight(isRP3 ? 0xc298ff : 0xffd078, 16, 16, 1.2);
-  waistLight.position.set(0, 0.4, 0);
-  scene.add(waistLight);
+  const Lvis = throatVisualHalfLen(co);
+  for (const lz of [-Lvis * 0.62, 0, Lvis * 0.62]) {
+    const pt = new THREE.PointLight(isRP3 ? 0xf2e8ff : 0xfff2dc, 3.2, 12, 1.35);
+    pt.position.set(0, 0.25, lz);
+    scene.add(pt);
+  }
 
-  const L = co.halfLength;
-  const capR = Math.max(0.5, co.rOut * 0.99);
+  const capR = Math.max(0.52, co.rOut * 1.01);
   const farPortalMat = new THREE.MeshBasicMaterial({
     color: isRP3 ? 0xd8c6ff : 0xdbeeff,
     side: THREE.DoubleSide,
@@ -1157,90 +1302,170 @@ export function buildThroatInteriorScene(
     side: THREE.DoubleSide,
   });
 
-  if (!pavilionWalls) {
-    // Naked-sphere mode: open-air 360-deg smooth lensed sky sphere + luminous gilded waist ring at ell = 0!
-    const nakedSkyMat = new THREE.MeshBasicMaterial({ color: 0xbad4ee, side: THREE.BackSide });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(Math.max(12, L * 4), 36, 24), nakedSkyMat);
-    sky.name = 'naked-throat-sky';
-    scene.add(sky);
-
-    const rWaist = Math.max(0.24, evalThroatRadius(co, 0).r);
-    const waistRing = new THREE.Mesh(
-      new THREE.TorusGeometry(rWaist, 0.045, 12, 48),
-      isRP3 ? mats.amethystTrim : mats.gildedGold,
-    );
-    scene.add(waistRing);
-
-    return { scene, farPortalMat, nearPortalMat, nakedSkyMat };
-  }
-
-  // Stone-room mode: full fluted ashlar masonry & bronze constricting curved tunnel
-  const samples = 44;
+  // Smooth C^2 curved gallery shell (warm sunlit fluted alabaster in open mode, ashlar limestone in Stone-Room mode)
+  const samples = 52;
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i <= samples; i++) {
-    const t = i / samples;
-    const ell = -L + 2 * L * t;
-    const rPhys = evalThroatRadius(co, ell).r;
-    const r = Math.max(0.26, rPhys);
-    pts.push(new THREE.Vector2(r, -ell));
+    const u = i / samples; // 0 at exit (-Lvis) -> 1 at entry (+Lvis)
+    const ell = -co.halfLength + 2 * co.halfLength * u;
+    const r = Math.max(0.52, evalThroatRadius(co, ell).r);
+    const z = -Lvis + 2 * Lvis * u;
+    pts.push(new THREE.Vector2(r, z));
   }
-  const tunnelGeo = new THREE.LatheGeometry(pts, 36);
-  const wallMat = new THREE.MeshStandardMaterial({
-    map: mats.limestone.map,
-    color: isRP3 ? 0x9b7cc4 : 0xd8c6a8,
-    roughness: 0.72,
-    metalness: 0.12,
-    side: THREE.DoubleSide,
-  });
+  const tunnelGeo = new THREE.LatheGeometry(pts, 44);
+  const wallMat = pavilionWalls
+    ? new THREE.MeshStandardMaterial({
+        map: mats.limestone.map,
+        color: isRP3 ? 0xb5a4c8 : 0xd8c8ae,
+        roughness: 0.72,
+        metalness: 0.08,
+        side: THREE.DoubleSide,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: mats.limestone.map,
+        color: isRP3 ? 0xcbc2dc : 0xcbd7e4,
+        emissive: isRP3 ? 0x1a1428 : 0x121d2a,
+        emissiveIntensity: 0.14,
+        roughness: 0.55,
+        metalness: 0.10,
+        side: THREE.DoubleSide,
+      });
+  extraMaterials.push(wallMat);
   const tunnel = new THREE.Mesh(tunnelGeo, wallMat);
   tunnel.rotation.x = Math.PI * 0.5;
   scene.add(tunnel);
 
-  for (let k = 0; k < 8; k++) {
-    const phi = (k / 8) * Math.PI * 2;
-    const curvePts: THREE.Vector3[] = [];
-    for (let i = 0; i <= 24; i++) {
-      const ell = -L + (2 * L * i) / 24;
-      const r = Math.max(0.24, evalThroatRadius(co, ell).r) - 0.025;
-      curvePts.push(new THREE.Vector3(Math.cos(phi) * r, Math.sin(phi) * r, -ell));
-    }
-    const tubeGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(curvePts), 24, 0.024, 6, false);
-    scene.add(new THREE.Mesh(tubeGeo, isRP3 ? mats.amethystTrim : mats.bronze));
-  }
-
-  const ribCount = 11;
+  // 13 slender curved meridian ribs showing exact throat constriction & flare (golden ring at waist z = 0!)
+  const ribCount = 13;
   for (let i = 0; i < ribCount; i++) {
-    const frac = -0.90 + (1.80 * i) / (ribCount - 1);
-    const ell = frac * L;
-    const r = Math.max(0.24, evalThroatRadius(co, ell).r) - 0.02;
-    const isWaist = Math.abs(frac) < 0.05;
+    const frac = -0.94 + (1.88 * i) / (ribCount - 1);
+    const ell = frac * co.halfLength;
+    const z = -frac * Lvis;
+    const r = Math.max(0.50, evalThroatRadius(co, ell).r) - 0.015;
+    const isWaist = Math.abs(frac) < 0.04;
     const rib = new THREE.Mesh(
-      new THREE.TorusGeometry(r, isWaist ? 0.065 : 0.035, 10, 40),
+      new THREE.TorusGeometry(r, isWaist ? 0.055 : 0.026, 10, 44),
       isWaist ? mats.gildedGold : (isRP3 ? mats.amethystTrim : mats.bronze),
     );
-    rib.position.z = -ell;
+    rib.position.z = z;
     scene.add(rib);
 
     if (i % 2 === 1) {
       for (const s of [-1, 1]) {
-        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.085, 8, 8), mats.sconceGlow);
-        sc.position.set(s * (r - 0.08), 0.14, -ell);
+        const sc = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 8), mats.sconceGlow);
+        sc.position.set(s * (r - 0.05), 0.0, z);
         scene.add(sc);
       }
     }
   }
 
-  const farCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), farPortalMat);
-  farCap.position.z = -L;
+  let rp3Ribbons: THREE.Group | null = null;
+  if (isRP3) {
+    // Smooth 180° helical floor-to-ceiling & ceiling-to-floor walkway ribbons!
+    // Entry (+Lvis): Terracotta at BOTTOM (-PI/2), Emerald at TOP (+PI/2).
+    // Exit  (-Lvis): Terracotta at TOP (+PI/2), Emerald at BOTTOM (-PI/2) — exact continuation of Twin-Deck Hall!
+    rp3Ribbons = new THREE.Group();
+    rp3Ribbons.name = 'rp3-helical-ribbons';
+
+    const terraGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, Math.PI, 0.46);
+    const terraMat = new THREE.MeshStandardMaterial({
+      color: 0xbf4c28,
+      emissive: 0x3b1206,
+      emissiveIntensity: 0.25,
+      roughness: 0.55,
+      metalness: 0.06,
+      side: THREE.DoubleSide,
+    });
+    const jadeGeo = makeHelicalRibbonGeo(co, Lvis, Math.PI * 0.5, Math.PI, 0.46);
+    const jadeMat = new THREE.MeshStandardMaterial({
+      color: 0x147a52,
+      emissive: 0x05281a,
+      emissiveIntensity: 0.25,
+      roughness: 0.52,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    extraMaterials.push(terraMat, jadeMat);
+    rp3Ribbons.add(new THREE.Mesh(terraGeo, terraMat), new THREE.Mesh(jadeGeo, jadeMat));
+
+    // 4 gleaming gilded helical edge rails emphasizing the gentle 180° spiral twist
+    for (const [baseAng, offset] of [
+      [-Math.PI * 0.5, -0.44],
+      [-Math.PI * 0.5, 0.44],
+      [Math.PI * 0.5, -0.44],
+      [Math.PI * 0.5, 0.44],
+    ]) {
+      const railPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 36; i++) {
+        const u = i / 36;
+        const z = Lvis * (1 - 2 * u);
+        const ell = -co.halfLength * (1 - 2 * u);
+        const r = Math.max(0.49, evalThroatRadius(co, ell).r) - 0.035;
+        const w = u * u * u * (u * (u * 6 - 15) + 10);
+        const ang = baseAng + Math.PI * w + offset;
+        railPts.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, z));
+      }
+      const railGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(railPts), 36, 0.024, 6, false);
+      rp3Ribbons.add(new THREE.Mesh(railGeo, mats.gildedGold));
+    }
+    scene.add(rp3Ribbons);
+  } else {
+    // Mirror Wormhole: smooth travertine walkway ribbon along bottom + cyan LEFT & magenta RIGHT chiral rails!
+    const floorGeo = makeHelicalRibbonGeo(co, Lvis, -Math.PI * 0.5, 0, 0.50);
+    const floorMat = new THREE.MeshStandardMaterial({
+      map: mats.pavingSheet0.map,
+      color: 0xe6dac4,
+      roughness: 0.65,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+    });
+    const leftRailMat = new THREE.MeshStandardMaterial({
+      color: 0x2fd4f4,
+      emissive: 0x0b4c5e,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.15,
+    });
+    const rightRailMat = new THREE.MeshStandardMaterial({
+      color: 0xec4894,
+      emissive: 0x5c1038,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+      metalness: 0.15,
+    });
+    extraMaterials.push(floorMat, leftRailMat, rightRailMat);
+    scene.add(new THREE.Mesh(floorGeo, floorMat));
+
+    for (const [ang, rMat] of [
+      [-Math.PI * 0.5 - 0.52, leftRailMat],
+      [-Math.PI * 0.5 + 0.52, rightRailMat],
+    ] as const) {
+      const ptsRail: THREE.Vector3[] = [];
+      for (let i = 0; i <= 32; i++) {
+        const u = i / 32;
+        const z = Lvis * (1 - 2 * u);
+        const ell = -co.halfLength * (1 - 2 * u);
+        const r = Math.max(0.49, evalThroatRadius(co, ell).r) - 0.035;
+        ptsRail.push(new THREE.Vector3(Math.cos(ang) * r, Math.sin(ang) * r, z));
+      }
+      scene.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ptsRail), 32, 0.028, 8, false), rMat));
+    }
+  }
+
+  // Anti-clip open-front live exit portal disk at z = -Lvis & live entry portal disk at z = +Lvis
+  const farCap = new THREE.Mesh(makeThroatDiskSleeveGeo(capR, 48), farPortalMat);
+  farCap.position.z = -Lvis;
+  farCap.scale.set(1, 1, 0.04); // projects away toward -z so mainCam approaching -Lvis never clips!
   farCap.name = 'throat-far-cap';
   scene.add(farCap);
 
-  const nearCap = new THREE.Mesh(new THREE.CircleGeometry(capR, 36), nearPortalMat);
-  nearCap.position.z = L;
+  const nearCap = new THREE.Mesh(makeThroatDiskSleeveGeo(capR, 48), nearPortalMat);
+  nearCap.position.z = Lvis;
+  nearCap.scale.set(1, 1, -0.04); // projects away toward +z behind the walker!
   nearCap.name = 'throat-near-cap';
   scene.add(nearCap);
 
-  return { scene, farPortalMat, nearPortalMat, nakedSkyMat: null };
+  return { scene, farPortalMat, nearPortalMat, nakedSkyMat: null, rp3Ribbons, extraMaterials, visualHalfLen: Lvis };
 }
 
 /**
