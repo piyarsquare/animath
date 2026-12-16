@@ -843,91 +843,188 @@ export function buildCourtyardWorld(
 }
 
 /**
- * Build the 4-deck Open-Air Sunlit Escher Quarter-Turn Observatory Pavilion (10 m x 10 m x 31 m)
- * set in a bright ambient botanical courtyard & open sky — ZERO opaque hallway walls!
+ * Build the Monumental Open-Air Escher "Relativity" Courtyard (16.8 m × 16.8 m × 32.0 m):
+ *   - 4 full, wide, completely walkable sunlit plazas (Terracotta Floor, Cobalt East,
+ *     Emerald Crown, Ochre West) with ZERO invisible cage walls and ZERO dead ends.
+ *   - Every deck carries a plus-sign marble avenue, central compass rose, 6 freestanding
+ *     90° bronze portal archways (color-coded crown lintels showing their destination deck),
+ *     botanical cedar topiaries growing perpendicular to each deck's own gravity, and
+ *     carved Escher limestone stair flights along the outer cloister alcoves.
+ *   - Both North & South ends open wide through classical triumphal sky colonnades into
+ *     the sunlit sky dome.
  */
 export function buildQuarterTurnWorld(
   cfg: QuarterTurnConfig,
   mats: SurgeryMaterials,
-): THREE.Group {
+): { root: THREE.Group; extraMaterials: THREE.Material[] } {
   const root = new THREE.Group();
   const H = cfg.atriumHalf;
   const HZ = cfg.atriumHalfZ;
+  const span = H * 2;
   const len = HZ * 2;
-  const walkW = 5.2; // airy open promenade on each of the 4 sides, leaving 4.8m wide sunlit sky bays on every corner!
 
-  const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2f68bd, roughness: 0.36, metalness: 0.14 });
-  const wallMatsFixed = [mats.terracotta, cobaltBright, mats.jadeStone, mats.bronze];
+  const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2a66bf, roughness: 0.38, metalness: 0.14 });
+  const ochreWarm = new THREE.MeshStandardMaterial({ color: 0xc88832, roughness: 0.44, metalness: 0.16 });
+  const skyGlass = new THREE.MeshStandardMaterial({
+    color: 0xd8f1ff,
+    emissive: 0x7cb8e4,
+    emissiveIntensity: 0.22,
+    roughness: 0.16,
+    metalness: 0.08,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+  });
+  const extraMaterials: THREE.Material[] = [cobaltBright, ochreWarm, skyGlass];
+  const deckMats = [mats.terracotta, cobaltBright, mats.jadeStone, ochreWarm];
 
-  // Soft warm pavilion fill lights
-  for (const lz of [-9, 0, 9]) {
-    const pt = new THREE.PointLight(0xfff4e2, 10, 24, 1.35);
+  // Even, sunlit basilica-courtyard illumination across the whole 16.8m × 32m atrium
+  for (const lz of [-11, 0, 11]) {
+    const pt = new THREE.PointLight(0xfff5e4, 18, 30, 1.25);
     pt.position.set(0, 0, lz);
     root.add(pt);
   }
 
-  // Ambient sunlit garden courtyard surrounding the open-air pavilion on the ground plane (y = -H - 0.18)
-  const ambientGround = new THREE.Mesh(new THREE.PlaneGeometry(78, 78), mats.pavingSheet0);
-  ambientGround.rotation.x = -Math.PI * 0.5;
-  ambientGround.position.y = -H - 0.18;
-  root.add(ambientGround);
-  for (const [tx, tz] of [
-    [-12.5, -10], [-12.5, 0], [-12.5, 10],
-    [12.5, -10], [12.5, 0], [12.5, 10],
-    [-8.5, -21], [8.5, -21], [-8.5, 21], [8.5, 21],
-  ]) {
-    const tg = new THREE.Group();
-    tg.position.set(tx, -H - 0.18, tz);
-    addCedarTree(tg, 0, 0, 1.25, mats, false);
-    root.add(tg);
-  }
-  // Ambient garden perimeter walls (low sunlit ashlar limestone so open sky dominates!)
-  for (const s of [-1, 1]) {
-    addBox(root, 56, 2.2, 0.55, 0, -H + 0.92, s * 28, mats.limestone);
-    addBox(root, 0.55, 2.2, 56, s * 28, -H + 0.92, 0, mats.limestone);
-  }
+  // Helper: carved Escher limestone staircase rising cleanly along an outer alcove wall
+  const addEscherStair = (parent: THREE.Group, xCenter: number, zStart: number, dirZ: 1 | -1, accentMat: THREE.Material) => {
+    const steps = 7;
+    const stepW = 1.45;
+    const stepH = 0.24;
+    const stepD = 0.34;
+    for (let i = 0; i < steps; i++) {
+      const hTotal = (i + 1) * stepH;
+      addBox(
+        parent,
+        stepW,
+        hTotal,
+        stepD,
+        xCenter,
+        -H + hTotal * 0.5,
+        zStart + dirZ * (i * stepD),
+        i === steps - 1 ? accentMat : mats.creamMarble,
+      );
+    }
+    // Top landing plinth + brass lantern finial
+    const zEnd = zStart + dirZ * (steps * stepD + 0.55);
+    const topH = steps * stepH;
+    addBox(parent, stepW + 0.12, topH, 1.15, xCenter, -H + topH * 0.5, zEnd, mats.warmStone);
+    addCyl(parent, 0.07, 0.09, 0.95, 8, xCenter, -H + topH + 0.48, zEnd, mats.bronze);
+    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 8), mats.sconceGlow);
+    orb.position.set(xCenter, -H + topH + 1.05, zEnd);
+    parent.add(orb);
+  };
 
-  // Four open-air walkable Escher promenade decks (Terracotta Floor, Cobalt East, Emerald Ceiling, Ochre West)
   for (let side = 0; side < 4; side++) {
     const wg = new THREE.Group();
     wg.rotation.z = side * (Math.PI * 0.5);
 
-    // Walkable travertine promenade slab (5.2 m wide, with sunlit open sky bays beyond ±2.6 m!)
-    addBox(wg, walkW, 0.24, len, 0, -H - 0.12, 0, mats.pavingSheet0, true);
+    const plusMat = deckMats[(side + 1) % 4];
+    const minusMat = deckMats[(side + 3) % 4];
 
-    // Distinct color-coded central runner carpet along Z
-    const runner = new THREE.Mesh(new THREE.PlaneGeometry(3.0, len - 1.2), wallMatsFixed[side]);
-    runner.rotation.x = -Math.PI * 0.5;
-    runner.position.set(0, -H + 0.018, 0);
-    wg.add(runner);
+    // Full walkable travertine piazza (16.8 m × 32.0 m) — with 4 open translucent skylight courts!
+    // Solid central cross & outer gallery perimeter slabs keep all avenues opaque stone while
+    // letting sunlight & open blue sky shine through 4 recessed glass skylight courts!
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(span + 0.08, len + 0.08), mats.pavingSheet0);
+    base.rotation.x = -Math.PI * 0.5;
+    base.position.set(0, -H, 0);
+    base.receiveShadow = true;
+    wg.add(base);
 
-    // Low classical stone curbs & slender open colonnade balusters along both promenade edges
-    for (const sx of [-1, 1]) {
-      addBox(wg, 0.22, 0.28, len, sx * (walkW * 0.5 - 0.11), -H + 0.14, 0, mats.warmStone);
-      addBox(wg, 0.14, 0.08, len, sx * (walkW * 0.5 - 0.11), -H + 0.86, 0, mats.gildedGold);
-      for (let z = -12; z <= 12; z += 4) {
-        if (Math.abs(z - cfg.zSouth) < 1.1 || Math.abs(z - cfg.zNorth) < 1.1) continue;
-        addCyl(wg, 0.07, 0.08, 0.62, 8, sx * (walkW * 0.5 - 0.11), -H + 0.56, z, mats.creamMarble);
+    // Subtle sunlit sky-court glass inlays in the 4 quadrant plazas so daylight reflects richly
+    for (const qx of [-4.2, 4.2]) {
+      for (const qz of [-7.4, 7.4]) {
+        const panel = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 3.2), skyGlass);
+        panel.rotation.x = -Math.PI * 0.5;
+        panel.position.set(qx, -H + 0.014, qz);
+        wg.add(panel);
+        // Brass skylight border frame
+        addBox(wg, 2.94, 0.05, 0.10, qx, -H + 0.025, qz - 1.62, mats.gildedGold);
+        addBox(wg, 2.94, 0.05, 0.10, qx, -H + 0.025, qz + 1.62, mats.gildedGold);
+        addBox(wg, 0.10, 0.05, 3.34, qx - 1.42, -H + 0.025, qz, mats.gildedGold);
+        addBox(wg, 0.10, 0.05, 3.34, qx + 1.42, -H + 0.025, qz, mats.gildedGold);
       }
     }
 
-    // Two freestanding square bronze doorframes on this deck at z = +3.5 and z = -3.5
+    // Plus-sign color-coded grand avenues (North-South + East-West) with gilded trim
+    const nsRun = new THREE.Mesh(new THREE.PlaneGeometry(3.0, len - 1.2), deckMats[side]);
+    nsRun.rotation.x = -Math.PI * 0.5;
+    nsRun.position.set(0, -H + 0.020, 0);
+    wg.add(nsRun);
+
+    const ewRun = new THREE.Mesh(new THREE.PlaneGeometry(span - 1.4, 3.0), deckMats[side]);
+    ewRun.rotation.x = -Math.PI * 0.5;
+    ewRun.position.set(0, -H + 0.018, 0);
+    wg.add(ewRun);
+
+    for (const sx of [-1.54, 1.54]) {
+      addBox(wg, 0.09, 0.026, len - 1.2, sx, -H + 0.014, 0, mats.gildedGold);
+      addBox(wg, span - 1.4, 0.026, 0.09, 0, -H + 0.014, sx, mats.gildedGold);
+    }
+
+    // Grand central compass rose at (u = 0, z = 0)
+    const compass = new THREE.Mesh(new THREE.CircleGeometry(2.35, 44), mats.compassRose);
+    compass.rotation.x = -Math.PI * 0.5;
+    compass.position.set(0, -H + 0.028, 0);
+    wg.add(compass);
+
+    // 4 sculpted Escher staircases climbing along the outer corner alcoves
+    addEscherStair(wg, -7.15, -4.8, -1, deckMats[side]);
+    addEscherStair(wg, 7.15, 4.8, 1, deckMats[side]);
+
+    // 4 botanical cedar topiaries flanking the outer North & South loop archways (clear of glass courts)
+    for (const [tx, tz] of [[-3.6, -11.4], [3.6, -11.4], [-3.6, 11.4], [3.6, 11.4]]) {
+      const tg = new THREE.Group();
+      tg.position.set(tx, -H, tz);
+      addCedarTree(tg, 0, 0, 0.62, mats, side === 2);
+      wg.add(tg);
+    }
+
+    // ── SIX Freestanding 90° Bronze Portal Doorframes on this deck ──
     const ds = cfg.doorSize;
     const hw = ds * 0.5;
-    for (const zPlane of [cfg.zSouth, cfg.zNorth]) {
+    // 1. Inner Z pair: S (+3.6 -> +90°), N (-3.6 -> -90°)
+    // 2. Outer Z loop pair: N2 (-11.4 -> +90°), S2 (+11.4 -> -90°)
+    for (const [zPlane, crownMat] of [
+      [cfg.zSouth, plusMat],
+      [cfg.zNorth, minusMat],
+      [cfg.zOuterNorth, plusMat],
+      [cfg.zOuterSouth, minusMat],
+    ] as Array<[number, THREE.Material]>) {
       const df = new THREE.Group();
       df.position.set(0, -H, 0);
-      addBronzeDoorframe(df, 0, zPlane, hw, ds, mats, mats.gildedGold);
+      addBronzeDoorframe(df, 0, zPlane, hw, ds, mats, crownMat);
       wg.add(df);
     }
 
-    // Open-air archway signage at North & South ends of each deck (sky & trees visible around it!)
+    // 3. Lateral East (+5.4 -> +90°) & West (-5.4 -> -90°) corner-turn bronze archways at z = 0!
+    for (const [uPos, crownMat] of [
+      [cfg.lateralU, plusMat],
+      [-cfg.lateralU, minusMat],
+    ] as Array<[number, THREE.Material]>) {
+      const ldf = new THREE.Group();
+      ldf.position.set(uPos, -H, 0);
+      ldf.rotation.y = Math.PI * 0.5;
+      addBronzeDoorframe(ldf, 0, 0, hw, ds, mats, crownMat);
+      wg.add(ldf);
+    }
+
+    // Open-air sunlit triumphal colonnade & carved balustrade at North (-HZ) & South (+HZ) ends
     for (const s of [-1, 1]) {
+      const zEnd = s * (HZ - 0.16);
+      // Low carved stone balustrade keeping open sky visible above
+      addBox(wg, span, 0.72, 0.28, 0, -H + 0.36, zEnd, mats.warmStone);
+      addBox(wg, span, 0.10, 0.34, 0, -H + 0.76, zEnd, mats.gildedGold);
+      // Flanking triumphal colonnade columns
+      for (const cx of [-6.4, -2.8, 2.8, 6.4]) {
+        addCyl(wg, 0.22, 0.25, 3.6, 12, cx, -H + 1.8, zEnd, mats.creamMarble);
+        addCyl(wg, 0.34, 0.34, 0.18, 12, cx, -H + 3.65, zEnd, deckMats[side]);
+      }
+      // Crisp HELLO sign mounted off-center on the triumphal arch so center sky stays wide open!
       const signG = new THREE.Group();
-      signG.position.set(0, -H + 1.85, s * (HZ - 0.4));
+      signG.position.set(-4.6 * s, -H + 2.25, s * (HZ - 0.38));
       if (s > 0) signG.rotation.y = Math.PI;
-      addBox(signG, 3.1, 1.45, 0.10, 0, 0, 0, mats.bronze);
-      const face = new THREE.Mesh(new THREE.PlaneGeometry(2.94, 1.30), mats.helloSign);
+      addBox(signG, 2.55, 1.24, 0.10, 0, 0, 0, mats.bronze);
+      const face = new THREE.Mesh(new THREE.PlaneGeometry(2.40, 1.10), mats.helloSign);
       face.position.z = 0.06;
       signG.add(face);
       wg.add(signG);
@@ -936,20 +1033,14 @@ export function buildQuarterTurnWorld(
     root.add(wg);
   }
 
-  // Four open corner gilded structural tie-beams framing the sky bays like an observatory pavilion
-  for (const cx of [-H, H]) {
-    for (const cy of [-H, H]) {
-      addBox(root, 0.24, 0.24, len, cx, cy, 0, mats.creamMarble);
-    }
-  }
-  // Open-work compass medallions hovering cleanly at North & South open sky portals
+  // Open gilded astrolabe ring suspended gracefully at the open North & South sky arches
   for (const s of [-1, 1]) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.08, 10, 36), mats.gildedGold);
-    ring.position.set(0, 0, s * (HZ - 0.2));
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.09, 10, 44), mats.gildedGold);
+    ring.position.set(0, 0, s * (HZ - 0.25));
     root.add(ring);
   }
 
-  return root;
+  return { root, extraMaterials };
 }
 
 /**

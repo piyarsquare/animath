@@ -37,7 +37,10 @@ import {
 } from './saddlePillarAnomaly';
 import {
   hitQuarterTurnAperture,
+  lateralPortalCenterAndNormal,
+  mapLateralPortalPoint,
   rollZ90,
+  wallUpVec,
   type QuarterTurnConfig,
 } from './quarterTurnAnomaly';
 import type { ArboretumConfig } from './arboretumAnomaly';
@@ -595,7 +598,7 @@ export function traceSingleSaddlePillarRay(
   return { outcome: 'miss', impactB: null, exteriorSegments: [[[ro[0], ro[2]], [end[0], end[2]]]], interiorCurve: [] };
 }
 
-/** Trace one ray in the Quarter-Turn Wall-Walk Escher Atrium (projected onto horizontal/local wall). */
+/** Trace one ray in the Open-Air Escher Relativity Courtyard (all 24 Z-plane + lateral 90° portals). */
 export function traceSingleQuarterTurnRay(
   cfg: QuarterTurnConfig,
   origin: Vec3,
@@ -605,7 +608,7 @@ export function traceSingleQuarterTurnRay(
   const ro: Vec3 = [...origin];
   const limX = cfg.atriumHalf;
   const limZ = cfg.atriumHalfZ;
-  let tWall = 32;
+  let tWall = 40;
   if (Math.abs(rd[0]) > 1e-6) {
     const tx = ((rd[0] > 0 ? limX : -limX) - ro[0]) / rd[0];
     if (tx > 0 && tx < tWall) tWall = tx;
@@ -620,33 +623,68 @@ export function traceSingleQuarterTurnRay(
   }
 
   let tHit = Infinity;
-  let hitSouth = false;
+  let bestOutPos: Vec3 | null = null;
+  let bestOutDir: Vec3 | null = null;
+
+  // 1. All 4 Z-plane portal rings (inner S/N + outer N2/S2)
   if (Math.abs(rd[2]) > 1e-7) {
-    for (const isSouth of [true, false]) {
-      const zp = isSouth ? cfg.zSouth : cfg.zNorth;
-      const t = (zp - ro[2]) / rd[2];
+    const zSpecs: Array<[number, number, 1 | -1]> = [
+      [cfg.zSouth, cfg.zNorth, 1],
+      [cfg.zNorth, cfg.zSouth, -1],
+      [cfg.zOuterNorth, cfg.zOuterSouth, 1],
+      [cfg.zOuterSouth, cfg.zOuterNorth, -1],
+    ];
+    for (const [zSrc, zDst, sgn] of zSpecs) {
+      const t = (zSrc - ro[2]) / rd[2];
       if (t > 1e-4 && t < tHit && t < tWall) {
         const hx = ro[0] + rd[0] * t;
         const hy = ro[1] + rd[1] * t;
         if (hitQuarterTurnAperture(hx, hy, cfg) >= 0) {
           tHit = t;
-          hitSouth = isSouth;
+          bestOutPos = rollZ90([hx, hy, zDst + (rd[2] >= 0 ? 0.02 : -0.02)], sgn);
+          bestOutDir = rollZ90(rd, sgn);
         }
       }
     }
   }
-  if (Number.isFinite(tHit)) {
+
+  // 2. All 8 lateral East/West corner-turn portals across the 4 decks
+  const hw = 0.5 * cfg.doorSize;
+  const ds = cfg.doorSize;
+  const H = cfg.atriumHalf;
+  for (let side = 0; side < 4; side++) {
+    const sIdx = side as 0 | 1 | 2 | 3;
+    const upV = wallUpVec(sIdx);
+    for (const tag of ['E', 'W'] as const) {
+      const { center, normal } = lateralPortalCenterAndNormal(cfg, sIdx, tag);
+      const denom = rd[0] * normal[0] + rd[1] * normal[1];
+      if (Math.abs(denom) < 1e-7) continue;
+      const t = ((center[0] - ro[0]) * normal[0] + (center[1] - ro[1]) * normal[1]) / denom;
+      if (t > 1e-4 && t < tHit && t < tWall) {
+        const hx = ro[0] + rd[0] * t;
+        const hy = ro[1] + rd[1] * t;
+        const hz = ro[2] + rd[2] * t;
+        const heightAboveDeck = (hx * upV[0] + hy * upV[1]) + H;
+        if (Math.abs(hz) < hw && heightAboveDeck > 0.01 && heightAboveDeck < ds) {
+          const sgn: 1 | -1 = tag === 'E' ? 1 : -1;
+          const nudge = denom >= 0 ? 0.02 : -0.02;
+          const nudged: Vec3 = [hx + nudge * normal[0], hy + nudge * normal[1], hz];
+          tHit = t;
+          bestOutPos = mapLateralPortalPoint(cfg, nudged, sIdx, tag);
+          bestOutDir = rollZ90(rd, sgn);
+        }
+      }
+    }
+  }
+
+  if (Number.isFinite(tHit) && bestOutPos && bestOutDir) {
     const hp = addScaled3(ro, rd, tHit);
-    const sgn: 1 | -1 = hitSouth ? 1 : -1;
-    const outZ = hitSouth ? cfg.zNorth : cfg.zSouth;
-    const outPos = rollZ90([hp[0], hp[1], outZ + (rd[2] >= 0 ? 0.02 : -0.02)], sgn);
-    const outDir = rollZ90(rd, sgn);
-    const end2 = addScaled3(outPos, outDir, 10);
+    const end2 = addScaled3(bestOutPos, bestOutDir, 10);
     return {
       outcome: 'transmitted',
       impactB: 0,
-      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[outPos[0], outPos[2]], [end2[0], end2[2]]]],
-      interiorCurve: [[hp[0], hp[2]], [outPos[0], outPos[2]]],
+      exteriorSegments: [[[ro[0], ro[2]], [hp[0], hp[2]]], [[bestOutPos[0], bestOutPos[2]], [end2[0], end2[2]]]],
+      interiorCurve: [[hp[0], hp[2]], [bestOutPos[0], bestOutPos[2]]],
     };
   }
   const end = addScaled3(ro, rd, tWall);

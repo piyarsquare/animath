@@ -20,7 +20,12 @@ import * as THREE from 'three';
 import { evalThroatRadius, type ThroatProfileCoeffs } from '../math/throatMetric';
 import { applyTwinHoopMonodromy, type Sheet3 } from '../math/twinHoopsAnomaly';
 import { rotateAroundYTheta } from '../math/pillarAnomaly';
-import { rollZ90 } from '../math/quarterTurnAnomaly';
+import {
+  lateralPortalCenterAndNormal,
+  mapLateralPortalPoint,
+  rollZ90,
+  wallUpVec,
+} from '../math/quarterTurnAnomaly';
 import { screwStoryIndex } from '../math/screwAnomaly';
 import { EYE_HEIGHT, type AnomalyKind, type LocalSurgeryWorld } from '../math/worldEngine';
 import type { PlacedMarker, Vec3 } from '../math/types';
@@ -221,6 +226,8 @@ interface FlatPortalSpec {
   baseRimStrength: number;
   targetSheet: Sheet3;
   active: boolean;
+  /** Optional key for portals that share an identical plane & virtual camera transform (e.g. Escher Z rings). */
+  renderGroup?: string;
   computeVirtual: (
     camPos: THREE.Vector3,
     camR: THREE.Vector3,
@@ -302,6 +309,10 @@ function findPairedPartnerId(id: string): string | null {
     const side = Number(parts[2]);
     if (tag === 'S') return `qt:N:${(side + 1) % 4}`;
     if (tag === 'N') return `qt:S:${(side + 3) % 4}`;
+    if (tag === 'N2') return `qt:S2:${(side + 1) % 4}`;
+    if (tag === 'S2') return `qt:N2:${(side + 3) % 4}`;
+    if (tag === 'E') return `qt:W:${(side + 1) % 4}`;
+    if (tag === 'W') return `qt:E:${(side + 3) % 4}`;
   }
   return null;
 }
@@ -317,7 +328,7 @@ interface MarkerMeshSlot {
   active: boolean;
 }
 
-const MAX_FLAT_PORTAL_RTS = 8;
+const MAX_FLAT_PORTAL_RTS = 12;
 
 export class LocalSurgeryRenderer {
   readonly renderer: THREE.WebGLRenderer;
@@ -1080,10 +1091,13 @@ export class LocalSurgeryRenderer {
 
     if (kind === 'quarter-turn') {
       const qt = world.quarterTurn;
-      const g = buildQuarterTurnWorld(qt, this.mats);
-      this.worldContainer.add(g);
+      const built = buildQuarterTurnWorld(qt, this.mats);
+      this.worldContainer.add(built.root);
+      this.screwExtraMaterials = built.extraMaterials;
 
-      // 8 square bronze doorway portals (4 walls at zSouth -> +90°, 4 walls at zNorth -> -90°)
+      // 16 Z-plane 90° doorway portals (inner S/N + outer N2/S2 across all 4 gravity decks).
+      // All 4 doorways on a shared Z plane share the exact same virtual camera & oblique clip
+      // plane, so `renderGroup` renders all 4 in ONE single WebGL pass (4x faster, zero dropouts)!
       const H = qt.atriumHalf;
       const ds = qt.doorSize;
       const wallCenters: Vec3[] = [
@@ -1095,28 +1109,30 @@ export class LocalSurgeryRenderer {
       const qtPlanes: Array<[string, number, number, 1 | -1]> = [
         ['S', qt.zSouth, qt.zNorth, 1],
         ['N', qt.zNorth, qt.zSouth, -1],
+        ['N2', qt.zOuterNorth, qt.zOuterSouth, 1],
+        ['S2', qt.zOuterSouth, qt.zOuterNorth, -1],
       ];
       for (const [planeTag, zSrc, zDst, sgn] of qtPlanes) {
+        const sharedExitPt = new THREE.Vector3(0, 0, zDst);
         for (let side = 0; side < 4; side++) {
-          const mat = this.createFlatPortalMat(false, false, [0.92, 0.78, 0.44], 0.30);
+          const mat = this.createFlatPortalMat(false, false, [0.92, 0.78, 0.44], 0.28);
           const mesh = new THREE.Mesh(makeRectPortalSleeveGeo(ds, ds), mat);
           const c = wallCenters[side];
           mesh.position.set(c[0], c[1], zSrc);
           this.portalGroup.add(mesh);
 
-          const cVec = new THREE.Vector3(c[0], c[1], zSrc);
-          const rolledCenter = rollZ90([c[0], c[1], zDst], sgn);
           this.flatPortals.push({
             id: `qt:${planeTag}:${side}`,
+            renderGroup: `qt-plane:${planeTag}`,
             mesh,
             mat,
-            center: cVec,
+            center: new THREE.Vector3(c[0], c[1], zSrc),
             normal: new THREE.Vector3(0, 0, 1),
             radius: ds * 0.72,
             twoSided: true,
             isMirror: false,
             geomKind: 'sleeve',
-            baseRimStrength: 0.30,
+            baseRimStrength: 0.28,
             targetSheet: 0,
             active: true,
             computeVirtual: (camPos, camR, camU, camB, sideSign) => {
@@ -1129,8 +1145,61 @@ export class LocalSurgeryRenderer {
                 R: new THREE.Vector3(rr[0], rr[1], rr[2]),
                 U: new THREE.Vector3(ru[0], ru[1], ru[2]),
                 B: new THREE.Vector3(rb[0], rb[1], rb[2]),
-                exitPoint: new THREE.Vector3(rolledCenter[0], rolledCenter[1], zDst),
+                exitPoint: sharedExitPt.clone(),
                 exitNormal: new THREE.Vector3(0, 0, -sideSign),
+              };
+            },
+          });
+        }
+      }
+
+      // 8 Lateral East/West corner-turn 90° portals at local u = ±lateralU, z = 0 on all 4 decks
+      for (let side = 0; side < 4; side++) {
+        const sIdx = side as 0 | 1 | 2 | 3;
+        const upV = wallUpVec(sIdx);
+        const localY = new THREE.Vector3(upV[0], upV[1], upV[2]);
+        for (const tag of ['E', 'W'] as const) {
+          const sgn: 1 | -1 = tag === 'E' ? 1 : -1;
+          const dstSide = ((side + (sgn > 0 ? 1 : 3)) % 4) as 0 | 1 | 2 | 3;
+          const dstTag: 'E' | 'W' = tag === 'E' ? 'W' : 'E';
+          const src = lateralPortalCenterAndNormal(qt, sIdx, tag);
+          const dst = lateralPortalCenterAndNormal(qt, dstSide, dstTag);
+
+          const mat = this.createFlatPortalMat(false, false, [0.92, 0.78, 0.44], 0.28);
+          const mesh = new THREE.Mesh(makeRectPortalSleeveGeo(ds, ds), mat);
+          const localZ = new THREE.Vector3(src.normal[0], src.normal[1], src.normal[2]);
+          const localX = new THREE.Vector3().crossVectors(localY, localZ).normalize();
+          mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(localX, localY, localZ));
+          mesh.position.set(src.center[0], src.center[1], src.center[2]);
+          this.portalGroup.add(mesh);
+
+          const dstCenterVec = new THREE.Vector3(dst.center[0], dst.center[1], dst.center[2]);
+          const dstNormalVec = new THREE.Vector3(dst.normal[0], dst.normal[1], dst.normal[2]);
+          this.flatPortals.push({
+            id: `qt:${tag}:${side}`,
+            mesh,
+            mat,
+            center: new THREE.Vector3(src.center[0], src.center[1], src.center[2]),
+            normal: localZ.clone(),
+            radius: ds * 0.72,
+            twoSided: true,
+            isMirror: false,
+            geomKind: 'sleeve',
+            baseRimStrength: 0.28,
+            targetSheet: 0,
+            active: true,
+            computeVirtual: (camPos, camR, camU, camB, sideSign) => {
+              const rp = mapLateralPortalPoint(qt, [camPos.x, camPos.y, camPos.z], sIdx, tag);
+              const rr = rollZ90([camR.x, camR.y, camR.z], sgn);
+              const ru = rollZ90([camU.x, camU.y, camU.z], sgn);
+              const rb = rollZ90([camB.x, camB.y, camB.z], sgn);
+              return {
+                pos: new THREE.Vector3(rp[0], rp[1], rp[2]),
+                R: new THREE.Vector3(rr[0], rr[1], rr[2]),
+                U: new THREE.Vector3(ru[0], ru[1], ru[2]),
+                B: new THREE.Vector3(rb[0], rb[1], rb[2]),
+                exitPoint: dstCenterVec.clone(),
+                exitNormal: dstNormalVec.clone().multiplyScalar(-sideSign),
               };
             },
           });
@@ -2041,15 +2110,167 @@ export class LocalSurgeryRenderer {
       }
       visiblePortals.sort((a, b) => a.dist - b.dist);
 
-      // Pass 1: Render each visible flat portal into its own reusable WebGLRenderTarget
-      const maxPortals = Math.min(visiblePortals.length, this.portalRTs.length);
-      for (let i = 0; i < maxPortals; i++) {
-        const { fp, signed, sideSign } = visiblePortals[i];
+      // Group portals that share a plane & exact virtual transform (e.g. Escher Z-plane rings)
+      // so 4 coplanar doorways render in ONE single RT pass instead of 4!
+      const renderPasses: Array<{
+        rep: typeof visiblePortals[number];
+        members: Array<typeof visiblePortals[number]>;
+      }> = [];
+      const passMap = new Map<string, typeof renderPasses[number]>();
+      for (const entry of visiblePortals) {
+        const key = entry.fp.renderGroup ?? entry.fp.id;
+        const existing = passMap.get(key);
+        if (existing) {
+          existing.members.push(entry);
+        } else {
+          const pass = { rep: entry, members: [entry] };
+          passMap.set(key, pass);
+          renderPasses.push(pass);
+        }
+      }
+
+      // Pass 1: Render each unique visible portal group into its own reusable WebGLRenderTarget
+      const maxPasses = Math.min(renderPasses.length, this.portalRTs.length);
+      let depth2PassIdx = -1;
+      if (this.spherePortals.length === 0 && maxPasses > 0) {
+        if (keepPortalVisibleId !== null) {
+          depth2PassIdx = renderPasses.findIndex((p) => p.members.some((m) => m.fp.id === keepPortalVisibleId));
+        }
+        if (depth2PassIdx < 0) {
+          let bestScore = Infinity;
+          for (let i = 0; i < maxPasses; i++) {
+            for (const m of renderPasses[i].members) {
+              const toP = _v0.subVectors(m.fp.center, camPos);
+              const d = toP.length();
+              if (d < 0.1) continue;
+              toP.multiplyScalar(1 / d);
+              const align = toP.dot(camFwd);
+              const face = Math.abs(toP.dot(m.fp.normal));
+              if (align < 0.45 || face < 0.30) continue;
+              const score = d / (align * face);
+              if (score < bestScore) {
+                bestScore = score;
+                depth2PassIdx = i;
+              }
+            }
+          }
+        }
+      }
+      for (let i = 0; i < maxPasses; i++) {
+        const pass = renderPasses[i];
+        const { fp, signed, sideSign } = pass.rep;
         const rt = this.portalRTs[i];
         const virt = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
 
         if (spBag && virt.pos.distanceTo(spBag.center) < 34) {
           renderBagForView(virt.pos, virt.R, virt.U, virt.B, rt.width, rt.height, fp.targetSheet, false);
+        }
+
+        // Depth-2 portal pass for the primary / camLag doorway (zero pop on third-person crossings + 3-deck Escher vista!)
+        const depth2Restore: Array<{
+          fp: FlatPortalSpec;
+          pos: THREE.Vector3;
+          scale: THREE.Vector3;
+          rim: number;
+          tex: THREE.Texture;
+          vpX: number;
+          vpY: number;
+        }> = [];
+        if (i === depth2PassIdx) {
+          this.portalCam.fov = fov;
+          this.portalCam.aspect = aspect;
+          this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
+          this.portalCam.far = 175;
+          this.portalCam.updateProjectionMatrix();
+          setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
+          _projScreen.multiplyMatrices(this.portalCam.projectionMatrix, this.portalCam.matrixWorldInverse);
+          _frustum.setFromProjectionMatrix(_projScreen);
+
+          const virtFwd = virt.B.clone().negate();
+          const exitPartnerIds = new Set<string>();
+          for (const m of pass.members) {
+            exitPartnerIds.add(m.fp.id);
+            const pid = findPairedPartnerId(m.fp.id);
+            if (pid) exitPartnerIds.add(pid);
+          }
+
+          let bestNext: FlatPortalSpec | null = null;
+          let bestNextScore = Infinity;
+          for (const cand of this.flatPortals) {
+            if (!cand.active || exitPartnerIds.has(cand.id)) continue;
+            if (!cand.twoSided && _v0.subVectors(virt.pos, cand.center).dot(cand.normal) <= 0.005) continue;
+            // Must lie strictly on the destination side of the current portal's exit plane
+            const aheadOfExit = _v0.subVectors(cand.center, virt.exitPoint).dot(virt.exitNormal);
+            if (aheadOfExit < 0.5) continue;
+            const toC = _v1.subVectors(cand.center, virt.pos);
+            const d2 = toC.length();
+            if (d2 >= 28 || d2 < 0.2) continue;
+            toC.multiplyScalar(1 / d2);
+            const align2 = toC.dot(virtFwd);
+            const face2 = Math.abs(toC.dot(cand.normal));
+            if (align2 < 0.50 || face2 < 0.35) continue;
+            _sphere.set(cand.center, cand.radius + 0.45);
+            if (!_frustum.intersectsSphere(_sphere)) continue;
+            const score2 = d2 / (align2 * face2);
+            if (score2 < bestNextScore) {
+              bestNextScore = score2;
+              bestNext = cand;
+            }
+          }
+
+          if (bestNext) {
+            const signed2 = _v0.subVectors(virt.pos, bestNext.center).dot(bestNext.normal);
+            const sideSign2: 1 | -1 = signed2 > 1e-5
+              ? 1
+              : signed2 < -1e-5
+                ? -1
+                : (virtFwd.dot(bestNext.normal) <= 0 ? 1 : -1);
+            const virt2 = bestNext.computeVirtual(virt.pos, virt.R, virt.U, virt.B, sideSign2);
+
+            this.portalCam.fov = fov;
+            this.portalCam.aspect = aspect;
+            this.portalCam.near = Math.abs(signed2) < 0.25 ? 0.008 : 0.05;
+            this.portalCam.far = 175;
+            this.portalCam.updateProjectionMatrix();
+            setCameraFromBasis(this.portalCam, virt2.pos, virt2.R, virt2.U, virt2.B);
+            applyObliqueNearPlane(this.portalCam, virt2.exitPoint, virt2.exitNormal);
+
+            for (const other of this.flatPortals) other.mesh.visible = false;
+            this.extAvatar.group.visible = false;
+            this.applyLookAndSheet(lookId, bestNext.targetSheet);
+            this.skyMesh.position.copy(virt2.pos);
+
+            this.renderer.setRenderTarget(this.throatFarRT);
+            this.renderer.clear();
+            this.renderer.render(this.extScene, this.portalCam);
+
+            const d2Members = bestNext.renderGroup
+              ? this.flatPortals.filter((p) => p.active && p.renderGroup === bestNext!.renderGroup)
+              : [bestNext];
+            const absS2 = Math.abs(signed2);
+            const closeT2 = Math.max(0, Math.min(1, (0.65 - absS2) / 0.55));
+            const sleeveDepth2 = 0.002 + closeT2 * 0.28;
+            const rimFade2 = Math.max(0, Math.min(1, (absS2 - 0.18) / 0.72));
+            for (const m2 of d2Members) {
+              const vpVec = m2.mat.uniforms.uViewport.value as THREE.Vector2;
+              depth2Restore.push({
+                fp: m2,
+                pos: m2.mesh.position.clone(),
+                scale: m2.mesh.scale.clone(),
+                rim: m2.mat.uniforms.uRimStrength.value as number,
+                tex: m2.mat.uniforms.uPortalTex.value as THREE.Texture,
+                vpX: vpVec.x,
+                vpY: vpVec.y,
+              });
+              m2.mesh.position.copy(m2.center);
+              if (m2.geomKind === 'sleeve') {
+                m2.mesh.scale.set(1, 1, sideSign2 * sleeveDepth2);
+              }
+              m2.mat.uniforms.uPortalTex.value = this.throatFarRT.texture;
+              m2.mat.uniforms.uRimStrength.value = m2.baseRimStrength * rimFade2;
+              vpVec.set(rt.width, rt.height);
+            }
+          }
         }
 
         this.portalCam.fov = fov;
@@ -2061,8 +2282,9 @@ export class LocalSurgeryRenderer {
         applyObliqueNearPlane(this.portalCam, virt.exitPoint, virt.exitNormal);
 
         for (const other of this.flatPortals) other.mesh.visible = false;
+        for (const d2 of depth2Restore) d2.fp.mesh.visible = true;
         const showAvHere = thirdPerson && (
-          fp.id === showAvatarInPortalId ||
+          pass.members.some((m) => m.fp.id === showAvatarInPortalId) ||
           (showAvatarInPortalId === null && fp.targetSheet === avatarSheet && !inSphereAvatar)
         );
         this.extAvatar.group.visible = showAvHere;
@@ -2074,7 +2296,18 @@ export class LocalSurgeryRenderer {
         this.renderer.clear();
         this.renderer.render(this.extScene, this.portalCam);
 
-        fp.mat.uniforms.uPortalTex.value = rt.texture;
+        for (const d2 of depth2Restore) {
+          d2.fp.mesh.visible = false;
+          d2.fp.mesh.position.copy(d2.pos);
+          d2.fp.mesh.scale.copy(d2.scale);
+          d2.fp.mat.uniforms.uRimStrength.value = d2.rim;
+          d2.fp.mat.uniforms.uPortalTex.value = d2.tex;
+          (d2.fp.mat.uniforms.uViewport.value as THREE.Vector2).set(d2.vpX, d2.vpY);
+        }
+
+        for (const m of pass.members) {
+          m.fp.mat.uniforms.uPortalTex.value = rt.texture;
+        }
       }
 
       // Live entry-matched Bag of Gold portal pass for mainCam
@@ -2202,7 +2435,9 @@ export class LocalSurgeryRenderer {
 
       // Restore visible flat portals, avatar & main sheet/lighting
       for (const fp of this.flatPortals) fp.mesh.visible = false;
-      for (let i = 0; i < maxPortals; i++) visiblePortals[i].fp.mesh.visible = true;
+      for (let i = 0; i < maxPasses; i++) {
+        for (const m of renderPasses[i].members) m.fp.mesh.visible = true;
+      }
       this.extAvatar.group.visible = showAvatarOnMain;
 
       this.applyLookAndSheet(lookId, camSheet);
@@ -2821,10 +3056,15 @@ export class LocalSurgeryRenderer {
     }
 
     let camPos = avatarPos.clone();
+    let camSheet: Sheet3 = currentSheet;
+    let showAvatarOnMain = thirdPerson;
+    let showAvatarInPortalId: string | null = null;
+    let keepPortalVisibleId: string | null = null;
+
     if (thirdPerson && state.chart.kind === 'exterior') {
       const f = state.chart.frame;
       const avU = new THREE.Vector3(f.up[0], f.up[1], f.up[2]);
-      const baseTarget = kind === 'quarter-turn' ? Math.min(camDist, 3.1) : camDist;
+      const baseTarget = kind === 'quarter-turn' ? Math.min(camDist, 3.4) : camDist;
       const sphereBlend = avSphereClearance < 2.6 ? quinticSmooth(avSphereClearance / 2.6) : 1.0;
       const targetDist = 1.85 + (baseTarget - 1.85) * sphereBlend;
       this.smoothCamDist += (targetDist - this.smoothCamDist) * 0.22;
@@ -2834,7 +3074,6 @@ export class LocalSurgeryRenderer {
       const desired = avatarPos.clone()
         .addScaledVector(camFwd, -effDist)
         .addScaledVector(avU, upLift);
-      camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
       const tiltRad = (kind === 'rp3' ? 0.135 : 0.165) * (0.45 + 0.55 * sphereBlend);
       if (tiltRad > 1e-4) {
         const ct = Math.cos(tiltRad);
@@ -2845,14 +3084,44 @@ export class LocalSurgeryRenderer {
         camU.copy(u0).multiplyScalar(ct).addScaledVector(b0, -st).normalize();
         camFwd.copy(camB).negate();
       }
+
+      // Resolve paired-portal camera lag BEFORE clamping on the exit side so lateral/near-wall
+      // portals (like Escher E<->W) transform cleanly onto the entry deck with zero distance bump!
+      let resolvedPairedLag = false;
+      if (this.camLag && this.camLag.kind === 'paired') {
+        const lag = this.camLag;
+        const fpExit = this.flatPortals.find((p) => p.id === lag.exitPortalId);
+        if (fpExit) {
+          const sDes = _v0.subVectors(desired, fpExit.center).dot(fpExit.normal);
+          const sAv = _v1.subVectors(avatarPos, fpExit.center).dot(fpExit.normal);
+          if (sDes * sAv < 0 && avatarPos.distanceTo(fpExit.center) < effDist + fpExit.radius + 2.5) {
+            const sideSign: 1 | -1 = sDes >= 0 ? 1 : -1;
+            const virtCam = fpExit.computeVirtual(desired, camR, camU, camB, sideSign);
+            const fpEntry = this.flatPortals.find((p) => p.id === lag.entryPortalId);
+            camPos = fpEntry
+              ? this.clampThirdPersonCam(fpEntry.center, virtCam.pos, kind, world)
+              : virtCam.pos.clone();
+            camR.copy(virtCam.R);
+            camU.copy(virtCam.U);
+            camB.copy(virtCam.B);
+            showAvatarOnMain = false;
+            showAvatarInPortalId = lag.entryPortalId;
+            keepPortalVisibleId = lag.entryPortalId;
+            resolvedPairedLag = true;
+          } else {
+            this.camLag = null;
+          }
+        } else {
+          this.camLag = null;
+        }
+      }
+
+      if (!resolvedPairedLag) {
+        camPos = this.clampThirdPersonCam(avatarPos, desired, kind, world);
+      }
     }
 
-    // Resolve Third-Person FLAT-PORTAL camera lag (keeps foreground on entry side until camera itself crosses!)
-    let camSheet: Sheet3 = currentSheet;
-    let showAvatarOnMain = thirdPerson;
-    let showAvatarInPortalId: string | null = null;
-    let keepPortalVisibleId: string | null = null;
-
+    // Resolve Third-Person SHEET-PORTAL camera lag (keeps foreground on entry sheet until camera crosses!)
     if (thirdPerson && this.camLag && this.camLag.kind === 'sheet') {
       const lag = this.camLag;
       const fpLag = this.flatPortals.find((p) => p.id === lag.portalId);
@@ -2864,28 +3133,6 @@ export class LocalSurgeryRenderer {
           showAvatarOnMain = false;
           showAvatarInPortalId = fpLag.id;
           keepPortalVisibleId = fpLag.id;
-        } else {
-          this.camLag = null;
-        }
-      } else {
-        this.camLag = null;
-      }
-    } else if (thirdPerson && this.camLag && this.camLag.kind === 'paired') {
-      const lag = this.camLag;
-      const fpExit = this.flatPortals.find((p) => p.id === lag.exitPortalId);
-      if (fpExit) {
-        const sCam = _v0.subVectors(camPos, fpExit.center).dot(fpExit.normal);
-        const sAv = _v1.subVectors(avatarPos, fpExit.center).dot(fpExit.normal);
-        if (sCam * sAv < 0 && avatarPos.distanceTo(fpExit.center) < this.smoothCamDist * baseWalkerScale + fpExit.radius + 2.5) {
-          const sideSign: 1 | -1 = sCam >= 0 ? 1 : -1;
-          const virtCam = fpExit.computeVirtual(camPos, camR, camU, camB, sideSign);
-          camPos.copy(virtCam.pos);
-          camR.copy(virtCam.R);
-          camU.copy(virtCam.U);
-          camB.copy(virtCam.B);
-          showAvatarOnMain = false;
-          showAvatarInPortalId = lag.entryPortalId;
-          keepPortalVisibleId = lag.entryPortalId;
         } else {
           this.camLag = null;
         }

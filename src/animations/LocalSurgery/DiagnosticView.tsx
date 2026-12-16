@@ -198,9 +198,9 @@ export default function DiagnosticView({
     badgeText = st === 0 ? 'FLOOR 0 (Ground)' : `FLOOR ${st > 0 ? '+' : ''}${st} (${(st * screwConfig.burgersH).toFixed(1)}m)`;
     badgeClass = st > 0 ? 'is-sheet2' : st < 0 ? 'is-bag' : 'is-original';
   } else if (anomalyKind === 'quarter-turn') {
-    diagTitle = 'Quarter-Turn Atrium (90° Roll)';
+    diagTitle = 'Escher Relativity Courtyard (90° Roll)';
     const ws = snapshot.wallSide;
-    badgeText = `WALL ${ws} · ${ws * 90}°`;
+    badgeText = `DECK ${ws} · ${ws * 90}°`;
     badgeClass = ws === 0 ? 'is-original' : ws === 1 ? 'is-bag' : ws === 2 ? 'is-sheet2' : 'is-inverted';
   } else if (isSaddle) {
     diagTitle = `Hyperbolic Saddle (${360 + saddlePillarConfig.excessDeg}°)`;
@@ -377,8 +377,13 @@ export default function DiagnosticView({
             </>
           ) : anomalyKind === 'quarter-turn' ? (
             <>
-              <line x1={mapX(-1.56)} y1={mapZ(3.5)} x2={mapX(1.56)} y2={mapZ(3.5)} stroke="#d88534" strokeWidth="3" />
-              <line x1={mapX(-1.56)} y1={mapZ(-3.5)} x2={mapX(1.56)} y2={mapZ(-3.5)} stroke="#4492da" strokeWidth="3" />
+              {/* Inner S/N + Outer N2/S2 Z-plane portals and Lateral E/W corner-turn portals */}
+              <line x1={mapX(-1.56)} y1={mapZ(quarterTurnConfig.zSouth)} x2={mapX(1.56)} y2={mapZ(quarterTurnConfig.zSouth)} stroke="#d88534" strokeWidth="3" strokeLinecap="round" />
+              <line x1={mapX(-1.56)} y1={mapZ(quarterTurnConfig.zNorth)} x2={mapX(1.56)} y2={mapZ(quarterTurnConfig.zNorth)} stroke="#4492da" strokeWidth="3" strokeLinecap="round" />
+              <line x1={mapX(-1.56)} y1={mapZ(quarterTurnConfig.zOuterNorth)} x2={mapX(1.56)} y2={mapZ(quarterTurnConfig.zOuterNorth)} stroke="#d88534" strokeWidth="3" strokeLinecap="round" />
+              <line x1={mapX(-1.56)} y1={mapZ(quarterTurnConfig.zOuterSouth)} x2={mapX(1.56)} y2={mapZ(quarterTurnConfig.zOuterSouth)} stroke="#4492da" strokeWidth="3" strokeLinecap="round" />
+              <line x1={mapX(quarterTurnConfig.lateralU)} y1={mapZ(-1.56)} x2={mapX(quarterTurnConfig.lateralU)} y2={mapZ(1.56)} stroke="#d88534" strokeWidth="3" strokeLinecap="round" />
+              <line x1={mapX(-quarterTurnConfig.lateralU)} y1={mapZ(-1.56)} x2={mapX(-quarterTurnConfig.lateralU)} y2={mapZ(1.56)} stroke="#4492da" strokeWidth="3" strokeLinecap="round" />
             </>
           ) : isSaddle && snapshot.sheet === 1 ? null : hasSheets && snapshot.sheet === 2 ? (
             <>

@@ -71,6 +71,7 @@ import {
 import {
   DEFAULT_QUARTER_TURN_CONFIG,
   resolveQuarterTurnTransition,
+  rotateZQuarterSteps,
   wallSideFromUp,
   wallUpVec,
   type QuarterTurnConfig,
@@ -405,8 +406,9 @@ export class LocalSurgeryWorld {
     } else if (kind === 'screw') {
       this.recenter([4.8, EYE_HEIGHT, 4.4], 0.80, -0.06);
     } else if (kind === 'quarter-turn') {
-      // Standing on Side 0 (Terracotta Floor y = -5.0, eye y = -3.44) facing the square bronze doorframe!
-      this.recenter([0, -this.quarterTurnCfg.atriumHalf + EYE_HEIGHT, 9.2], 0, 0);
+      // Standing on Side 0 (Terracotta Floor y = -8.4, eye y = -6.84) at z = 7.6:
+      // 4.0 m South of portal S (+3.6) and 3.8 m North of S2 (+11.4) so third-person cam starts clean!
+      this.recenter([0, -this.quarterTurnCfg.atriumHalf + EYE_HEIGHT, 7.6], 0, 0);
     } else if (kind === 'saddle-pillar') {
       // Vantage slightly East looking past the marble column directly into the Hidden 5th Wedge!
       this.recenter([5.4, EYE_HEIGHT, 1.8], 1.18, 0);
@@ -568,6 +570,23 @@ export class LocalSurgeryWorld {
       pos: [wp.pos[0], EYE_HEIGHT * this.walkerScale, wp.pos[2]],
       frame,
     };
+    this.pitch = 0;
+    this.enteredMouthSide = null;
+    this.recordTrail(true);
+  }
+
+  /** Jump straight onto one of the 4 Escher gravity decks while keeping dropped F markers intact. */
+  jumpToQuarterTurnDeck(side: 0 | 1 | 2 | 3): void {
+    if (this.kind !== 'quarter-turn') return;
+    const H = this.quarterTurnCfg.atriumHalf;
+    const pos = rotateZQuarterSteps([0, -H + EYE_HEIGHT, 7.6], side);
+    const id = identityFrame();
+    const frame = orthonormalizeFrame({
+      right: rotateZQuarterSteps(id.right, side),
+      up: wallUpVec(side),
+      back: rotateZQuarterSteps(id.back, side),
+    });
+    this.chart = { kind: 'exterior', pos, frame };
     this.pitch = 0;
     this.enteredMouthSide = null;
     this.recordTrail(true);

@@ -29,7 +29,7 @@ import {
   traceSingleHorizontalRay,
   traceWorldRayFan,
 } from '../math/rayFan';
-import { LocalSurgeryWorld } from '../math/worldEngine';
+import { EYE_HEIGHT, LocalSurgeryWorld } from '../math/worldEngine';
 import {
   DEFAULT_SMOOTH_TWIST_CONFIG,
   evalTwistMetricMatrix,
@@ -808,30 +808,32 @@ describe('Hyperbolic Saddle Pillar (360° + E Extra Wedge)', () => {
   });
 });
 
-describe('Quarter-Turn Wall-Walk Doorway (90° Roll, Order 4)', () => {
-  it('cycles Floor -> East -> Ceiling -> West -> Floor on 4 passes, keeps markers wall-aligned, and reverses cleanly going South', () => {
+describe('Escher Relativity Courtyard (90° Roll, Order 4, Dual Orthogonal Endless Loops)', () => {
+  it('loops endlessly Floor -> East -> Ceiling -> West -> Floor by holding straight North (W) with zero dead ends, keeps markers wall-aligned, and reverses cleanly', () => {
     const world = new LocalSurgeryWorld();
     world.setAnomalyKind('quarter-turn');
+    const H = world.quarterTurn.atriumHalf;
+    expect(H).toBeCloseTo(8.4, 5);
     expect(world.diagnostic().wallSide).toBe(0);
     expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
 
-    // Drop marker on Wall 0 (Floor, y = -5, up = +Y)
+    // Drop marker on Deck 0 (Floor, y = -H, up = +Y)
     const mk0 = world.dropMarker();
     expect(mk0).not.toBeNull();
     expect(mk0!.up[1]).toBeCloseTo(1, 6);
-    expect(mk0!.pos[1]).toBeCloseTo(-5, 5);
+    expect(mk0!.pos[1]).toBeCloseTo(-H, 5);
 
     const expectedUps: [number, number, number][] = [
-      [-1, 0, 0], // Wall 1 (East wall)
-      [0, -1, 0], // Wall 2 (Ceiling)
-      [1, 0, 0],  // Wall 3 (West wall)
-      [0, 1, 0],  // Wall 0 (Floor restored after 4th pass!)
+      [-1, 0, 0], // Deck 1 (East wall)
+      [0, -1, 0], // Deck 2 (Ceiling)
+      [1, 0, 0],  // Deck 3 (West wall)
+      [0, 1, 0],  // Deck 0 (Floor restored after 4th pass!)
     ];
 
+    // Hold ONLY straight forward (fwd: 1, strafe: 0) — crosses S -> N2 -> S -> N2 continuously!
     for (let pass = 0; pass < 4; pass++) {
-      // Position just South of the South doorframe on the current wall and walk North through z = +3.5
       const prevCrossings = world.diagnostic().crossings;
-      for (let i = 0; i < 120; i++) {
+      for (let i = 0; i < 160; i++) {
         world.step({ dt: 0.025, fwd: 1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
         if (world.diagnostic().crossings > prevCrossings) break;
       }
@@ -847,35 +849,19 @@ describe('Quarter-Turn Wall-Walk Doorway (90° Roll, Order 4)', () => {
       }
 
       if (pass === 0) {
-        // Drop a marker on Wall 1 (East wall, x = +5, up = -X)
+        // Drop a marker on Deck 1 (East wall, x = +H, up = -X)
         const mk1 = world.dropMarker();
         expect(mk1).not.toBeNull();
         expect(mk1!.up[0]).toBeCloseTo(-1, 6);
-        expect(mk1!.pos[0]).toBeCloseTo(5, 5);
-      }
-
-      // Walk back South around or step backward through the corridor to approach z = +3.5 again:
-      // Wait: after crossing z = +3.5 going North, we are at z = -3.5 going North.
-      // Let's walk straight North all the way, turn around? No — easier: test reverse pass separately,
-      // and for the 4-pass cycle, walk straight South past z = +3.5? No, crossing z = -3.5 South would undo!
-      // Instead, strafe laterally outside the doorframe (|u| > 1.85), walk South to z = +6.0, strafe back to center!
-      for (let i = 0; i < 45; i++) {
-        world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.0, grounded: true });
-      }
-      for (let i = 0; i < 100; i++) {
-        world.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
-        if (world.diagnostic().pos[2] > 5.8) break;
-      }
-      for (let i = 0; i < 45; i++) {
-        world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.0, grounded: true });
+        expect(mk1!.pos[0]).toBeCloseTo(H, 5);
       }
     }
 
-    // Back on Wall 0 (Floor) after 4 passes — order-4 Z/4 holonomy!
+    // Back on Deck 0 (Floor) after 4 straight-North passes — order-4 Z/4 holonomy!
     expect(world.diagnostic().wallSide).toBe(0);
     expect(world.diagnostic().crossings).toBe(4);
 
-    // Also verify immediate inverse: step North through z=+3.5 (Wall 0 -> Wall 1), then step straight BACK South through z=-3.5 (Wall 1 -> Wall 0)!
+    // Immediate inverse: step North through S (Deck 0 -> Deck 1), then step straight BACK South through N (Deck 1 -> Deck 0)!
     const inv = new LocalSurgeryWorld();
     inv.setAnomalyKind('quarter-turn');
     for (let i = 0; i < 100; i++) {
@@ -888,6 +874,61 @@ describe('Quarter-Turn Wall-Walk Doorway (90° Roll, Order 4)', () => {
       if (inv.diagnostic().crossings === 2) break;
     }
     expect(inv.diagnostic().wallSide).toBe(0);
+  });
+
+  it('supports the orthogonal lateral East/West 90° loop, full 16.8m × 32m roaming, ray fan, and marker-preserving deck jumps', () => {
+    const world = new LocalSurgeryWorld();
+    world.setAnomalyKind('quarter-turn');
+    const H = world.quarterTurn.atriumHalf;
+
+    // Stand at central compass rose (0, -H + EYE_HEIGHT, 0) and strafe straight East (+u)
+    // through lateral E (+3.9) -> W (-3.9) across all 4 gravity decks!
+    world.recenter([0, -H + EYE_HEIGHT, 0], 0, 0);
+    for (let pass = 0; pass < 4; pass++) {
+      const prevCrossings = world.diagnostic().crossings;
+      for (let i = 0; i < 200; i++) {
+        world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.5, grounded: true });
+        if (world.diagnostic().crossings > prevCrossings) break;
+      }
+      expect(world.diagnostic().crossings).toBe(prevCrossings + 1);
+      expect(world.diagnostic().wallSide).toBe((pass + 1) % 4);
+      expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
+    }
+    expect(world.diagnostic().wallSide).toBe(0);
+
+    // Reverse one lateral step West (W -> E: Deck 0 -> Deck 3)
+    const beforeWest = world.diagnostic().crossings;
+    for (let i = 0; i < 160; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: -1, rise: 0, speed: 4.5, grounded: true });
+      if (world.diagnostic().crossings > beforeWest) break;
+    }
+    expect(world.diagnostic().wallSide).toBe(3);
+
+    // Open-plaza roaming: no narrow ±4.58 cage wall (can walk freely out to x = 7.5, z = 14.5)
+    world.setAnomalyKind('quarter-turn');
+    for (let i = 0; i < 120; i++) {
+      world.step({ dt: 0.025, fwd: 0, strafe: 1, rise: 0, speed: 4.5, grounded: true });
+    }
+    expect(world.diagnostic().pos[0]).toBeGreaterThan(7.4);
+    for (let i = 0; i < 120; i++) {
+      world.step({ dt: 0.025, fwd: -1, strafe: 0, rise: 0, speed: 4.5, grounded: true });
+    }
+    expect(world.diagnostic().pos[2]).toBeGreaterThan(14.5);
+
+    // Ray fan from compass rose looking East should transmit through lateral portal E!
+    world.recenter([0, -H + EYE_HEIGHT, 0], -Math.PI * 0.5, 0);
+    const b = world.cameraBasis();
+    const fan = traceWorldRayFan(world, b.pos, b.extFwd, b.extRight, 13, 0.42);
+    expect(fan.some((r) => r.outcome === 'transmitted')).toBe(true);
+
+    // Deck jump preserves dropped F markers across all 4 gravity decks!
+    world.setAnomalyKind('quarter-turn');
+    world.dropMarker();
+    expect(world.diagnostic().markerCount).toBe(1);
+    world.jumpToQuarterTurnDeck(2);
+    expect(world.diagnostic().wallSide).toBe(2);
+    expect(world.diagnostic().markerCount).toBe(1);
+    expect(world.diagnostic().frameDet).toBeCloseTo(1, 6);
   });
 });
 

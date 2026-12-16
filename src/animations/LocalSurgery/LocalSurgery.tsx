@@ -53,7 +53,7 @@ const ANOMALY_OPTIONS: { value: AnomalyKind; label: string }[] = [
   { value: 'wormhole', label: 'Mirror Wormhole (S² ×̃ S¹)' },
   { value: 'twin-hoops', label: 'Non-Abelian Twin Hoops (S₃)' },
   { value: 'saddle-pillar', label: 'Hyperbolic Saddle Pillar (450°)' },
-  { value: 'quarter-turn', label: 'Quarter-Turn Wall-Walk (90° Roll)' },
+  { value: 'quarter-turn', label: 'Escher Relativity Courtyard (90° Roll)' },
   { value: 'flat-mirror', label: 'Flat Mirror Doorway (Zero Lensing)' },
   { value: 'bag', label: 'Bigger-Inside Bubble (Bag of Gold)' },
   { value: 'scale-portal', label: 'Scale-Shift Portal (Sim(3))' },
@@ -186,6 +186,10 @@ export default function LocalSurgery() {
     const bootJump = pStr(boot, 'jump', '');
     if (anomalyKind === 'arboretum' && bootJump) {
       w.jumpToArboretumWaypoint(bootJump as ArboretumSpecimenId);
+    }
+    const bootDeck = pNum(boot, 'deck', NaN);
+    if (anomalyKind === 'quarter-turn' && (bootDeck === 0 || bootDeck === 1 || bootDeck === 2 || bootDeck === 3)) {
+      w.jumpToQuarterTurnDeck(bootDeck);
     }
     const bx = pNum(boot, 'x', NaN);
     const bz = pNum(boot, 'z', NaN);
@@ -340,6 +344,14 @@ export default function LocalSurgery() {
     const w = worldRef.current;
     if (!w) return;
     w.jumpToArboretumWaypoint(id);
+    refreshDiagnostics();
+  }, [refreshDiagnostics]);
+
+  const handleJumpQuarterTurnDeck = useCallback((side: 0 | 1 | 2 | 3) => {
+    velRef.current = { fwd: 0, strafe: 0, rise: 0 };
+    const w = worldRef.current;
+    if (!w) return;
+    w.jumpToQuarterTurnDeck(side);
     refreshDiagnostics();
   }, [refreshDiagnostics]);
 
@@ -745,9 +757,32 @@ export default function LocalSurgery() {
       )}
 
       {anomalyKind === 'quarter-turn' && (
-        <Note>
-          Four-wall Escher atrium with zero-lensing <strong>90° roll</strong> bronze doorways. Step through to land smoothly on the <strong>Cobalt East Wall</strong> (your earlier <strong>F</strong> markers stick straight out sideways from the wall!); four passes complete a full 360° cycle.
-        </Note>
+        <>
+          <div className="ls-wayfinder">
+            <span className="ls-wayfinder-label">Jump to gravity deck (keeps markers)</span>
+            <div className="ls-wayfinder-grid">
+              {([
+                [0, 'Floor', 'Deck 0 · Terracotta Floor (0°)'],
+                [1, 'East', 'Deck 1 · Cobalt East Wall (90°)'],
+                [2, 'Ceiling', 'Deck 2 · Emerald Crown (180°)'],
+                [3, 'West', 'Deck 3 · Ochre West Wall (270°)'],
+              ] as const).map(([side, label, tip]) => (
+                <button
+                  key={side}
+                  type="button"
+                  className="ls-wayfinder-btn"
+                  title={tip}
+                  onClick={() => handleJumpQuarterTurnDeck(side)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <Note>
+            Open-air 16.8 m × 32 m Escher courtyard with <strong>zero distortion</strong> and <strong>two orthogonal endless 90° loops</strong>: hold <strong>W</strong> straight North through the inner &amp; outer bronze archways to cycle all four decks without dead ends, or turn <strong>East / West</strong> at the central compass rose to step straight onto the adjacent wall. Press <strong>M</strong> to drop sideways <strong>F</strong> markers.
+          </Note>
+        </>
       )}
 
       {anomalyKind === 'wormhole' && (
@@ -1073,7 +1108,7 @@ export default function LocalSurgery() {
       : anomalyKind === 'saddle-pillar'
         ? 'Circle the marble column through 450° to enter the hidden extra wedge and its 5th Sanctuary Pavilion'
         : anomalyKind === 'quarter-turn'
-          ? 'Step straight through the square bronze doorway to roll 90° onto the Cobalt East Wall'
+          ? 'Walk North (W) or East/West for endless 90° loops · M drops F'
           : anomalyKind === 'ring'
             ? 'Walk straight through the bronze hoop into Sheet 2, or around the outside'
             : anomalyKind === 'screw'
