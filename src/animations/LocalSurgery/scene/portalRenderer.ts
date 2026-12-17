@@ -2129,180 +2129,221 @@ export class LocalSurgeryRenderer {
         }
       }
 
-      // Pass 1: Render each unique visible portal group into its own reusable WebGLRenderTarget
+      // Pass 1: Render each unique visible portal group into its own reusable WebGLRenderTarget.
+      // For flat-portal worlds (e.g. Escher Relativity Courtyard), run a true back-to-front
+      // ping-pong recursive portal chain using the 2 unused throat RTs so cells repeat cleanly
+      // through multiple full 360° Order-4 cycles with zero self-blacklisting or depth-2 cutoff!
       const maxPasses = Math.min(renderPasses.length, this.portalRTs.length);
-      let depth2PassIdx = -1;
+      const passDepthLimit = new Array<number>(maxPasses).fill(1);
       if (this.spherePortals.length === 0 && maxPasses > 0) {
-        if (keepPortalVisibleId !== null) {
-          depth2PassIdx = renderPasses.findIndex((p) => p.members.some((m) => m.fp.id === keepPortalVisibleId));
-        }
-        if (depth2PassIdx < 0) {
-          let bestScore = Infinity;
-          for (let i = 0; i < maxPasses; i++) {
-            for (const m of renderPasses[i].members) {
-              const toP = _v0.subVectors(m.fp.center, camPos);
-              const d = toP.length();
-              if (d < 0.1) continue;
-              toP.multiplyScalar(1 / d);
-              const align = toP.dot(camFwd);
-              const face = Math.abs(toP.dot(m.fp.normal));
-              if (align < 0.45 || face < 0.30) continue;
-              const score = d / (align * face);
-              if (score < bestScore) {
-                bestScore = score;
-                depth2PassIdx = i;
-              }
-            }
+        const primaryMaxDepth = this.lastQuality === 0 ? 6 : this.lastQuality === 1 ? 8 : 10;
+        const secondaryMaxDepth = this.lastQuality === 0 ? 3 : 5;
+        const ranked: Array<{ idx: number; score: number }> = [];
+        for (let i = 0; i < maxPasses; i++) {
+          if (keepPortalVisibleId !== null && renderPasses[i].members.some((m) => m.fp.id === keepPortalVisibleId)) {
+            ranked.push({ idx: i, score: -1 });
+            continue;
           }
+          let bestS = Infinity;
+          for (const m of renderPasses[i].members) {
+            const toP = _v0.subVectors(m.fp.center, camPos);
+            const d = toP.length();
+            if (d < 0.1) continue;
+            toP.multiplyScalar(1 / d);
+            const align = toP.dot(camFwd);
+            const face = Math.abs(toP.dot(m.fp.normal));
+            if (align < 0.35 || face < 0.22) continue;
+            const s = d / (align * face);
+            if (s < bestS) bestS = s;
+          }
+          if (Number.isFinite(bestS)) ranked.push({ idx: i, score: bestS });
+        }
+        ranked.sort((a, b) => a.score - b.score);
+        if (ranked.length > 0) passDepthLimit[ranked[0].idx] = primaryMaxDepth;
+        for (let r = 1; r < Math.min(4, ranked.length); r++) {
+          passDepthLimit[ranked[r].idx] = secondaryMaxDepth;
         }
       }
+
+      const pingRTs = [this.throatFarRT, this.throatNearRT];
       for (let i = 0; i < maxPasses; i++) {
         const pass = renderPasses[i];
         const { fp, signed, sideSign } = pass.rep;
         const rt = this.portalRTs[i];
-        const virt = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
+        const maxDepth = passDepthLimit[i];
 
-        if (spBag && virt.pos.distanceTo(spBag.center) < 34) {
-          renderBagForView(virt.pos, virt.R, virt.U, virt.B, rt.width, rt.height, fp.targetSheet, false);
+        // Forward chain discovery: walk portal -> next portal strictly past each exit plane
+        interface ChainStep {
+          virt: ReturnType<FlatPortalSpec['computeVirtual']>;
+          signed: number;
+          sideSign: 1 | -1;
+          targetSheet: Sheet3;
+          nextMembers: FlatPortalSpec[];
+          nextSigned: number;
+          nextSideSign: 1 | -1;
+        }
+        const v0 = fp.computeVirtual(camPos, camR, camU, camB, sideSign);
+        const chain: ChainStep[] = [{
+          virt: v0,
+          signed,
+          sideSign,
+          targetSheet: fp.targetSheet,
+          nextMembers: [],
+          nextSigned: 1,
+          nextSideSign: 1,
+        }];
+
+        for (let depth = 1; depth < maxDepth; depth++) {
+          const cur = chain[chain.length - 1];
+          const cv = cur.virt;
+          this.portalCam.fov = fov;
+          this.portalCam.aspect = aspect;
+          this.portalCam.near = 0.05;
+          this.portalCam.far = 220;
+          this.portalCam.updateProjectionMatrix();
+          setCameraFromBasis(this.portalCam, cv.pos, cv.R, cv.U, cv.B);
+          _projScreen.multiplyMatrices(this.portalCam.projectionMatrix, this.portalCam.matrixWorldInverse);
+          _frustum.setFromProjectionMatrix(_projScreen);
+
+          const cvFwd = cv.B.clone().negate();
+          let bestNext: FlatPortalSpec | null = null;
+          let bestNextScore = Infinity;
+          for (const cand of this.flatPortals) {
+            if (!cand.active) continue;
+            if (!cand.twoSided && _v0.subVectors(cv.pos, cand.center).dot(cand.normal) <= 0.005) continue;
+            // Strictly ahead of current exit plane (automatically excludes the exit doorway itself
+            // while allowing periodic loops like N->N, S->S, E->E, W->W, and S->N2->S!)
+            const aheadOfExit = _v0.subVectors(cand.center, cv.exitPoint).dot(cv.exitNormal);
+            if (aheadOfExit < 0.5) continue;
+            const toC = _v1.subVectors(cand.center, cv.pos);
+            const dNext = toC.length();
+            if (dNext < 0.2 || dNext > 135) continue;
+            toC.multiplyScalar(1 / dNext);
+            const alignN = toC.dot(cvFwd);
+            const faceN = Math.abs(toC.dot(cand.normal));
+            if (alignN < 0.45 || faceN < 0.28) continue;
+            _sphere.set(cand.center, cand.radius + 0.45);
+            if (!_frustum.intersectsSphere(_sphere)) continue;
+            const scoreN = dNext / (alignN * faceN);
+            if (scoreN < bestNextScore) {
+              bestNextScore = scoreN;
+              bestNext = cand;
+            }
+          }
+          if (!bestNext) break;
+
+          const signedN = _v0.subVectors(cv.pos, bestNext.center).dot(bestNext.normal);
+          const sideSignN: 1 | -1 = signedN > 1e-5
+            ? 1
+            : signedN < -1e-5
+              ? -1
+              : (cvFwd.dot(bestNext.normal) <= 0 ? 1 : -1);
+          cur.nextMembers = bestNext.renderGroup
+            ? this.flatPortals.filter((p) => p.active && p.renderGroup === bestNext!.renderGroup)
+            : [bestNext];
+          cur.nextSigned = signedN;
+          cur.nextSideSign = sideSignN;
+
+          const vNext = bestNext.computeVirtual(cv.pos, cv.R, cv.U, cv.B, sideSignN);
+          chain.push({
+            virt: vNext,
+            signed: signedN,
+            sideSign: sideSignN,
+            targetSheet: bestNext.targetSheet,
+            nextMembers: [],
+            nextSigned: 1,
+            nextSideSign: 1,
+          });
         }
 
-        // Depth-2 portal pass for the primary / camLag doorway (zero pop on third-person crossings + 3-deck Escher vista!)
-        const depth2Restore: Array<{
-          fp: FlatPortalSpec;
+        // Back-to-front ping-pong render from deepest cell back to targetRT
+        const savedMap = new Map<FlatPortalSpec, {
           pos: THREE.Vector3;
           scale: THREE.Vector3;
           rim: number;
           tex: THREE.Texture;
           vpX: number;
           vpY: number;
-        }> = [];
-        if (i === depth2PassIdx) {
+        }>();
+        let prevChildRT: THREE.WebGLRenderTarget | null = null;
+        for (let k = chain.length - 1; k >= 0; k--) {
+          const step = chain[k];
+          const destRT = k === 0 ? rt : pingRTs[k & 1];
+
+          if (k === 0 && spBag && step.virt.pos.distanceTo(spBag.center) < 34) {
+            renderBagForView(
+              step.virt.pos,
+              step.virt.R,
+              step.virt.U,
+              step.virt.B,
+              destRT.width,
+              destRT.height,
+              step.targetSheet,
+              false,
+            );
+          }
+
+          for (const other of this.flatPortals) other.mesh.visible = false;
+          if (prevChildRT && step.nextMembers.length > 0) {
+            const absSN = Math.abs(step.nextSigned);
+            const closeTN = Math.max(0, Math.min(1, (0.65 - absSN) / 0.55));
+            const sleeveDepthN = 0.002 + closeTN * 0.28;
+            const rimFadeN = Math.max(0, Math.min(1, (absSN - 0.18) / 0.72));
+            for (const mN of step.nextMembers) {
+              const vpVec = mN.mat.uniforms.uViewport.value as THREE.Vector2;
+              if (!savedMap.has(mN)) {
+                savedMap.set(mN, {
+                  pos: mN.mesh.position.clone(),
+                  scale: mN.mesh.scale.clone(),
+                  rim: mN.mat.uniforms.uRimStrength.value as number,
+                  tex: mN.mat.uniforms.uPortalTex.value as THREE.Texture,
+                  vpX: vpVec.x,
+                  vpY: vpVec.y,
+                });
+              }
+              mN.mesh.position.copy(mN.center);
+              if (mN.geomKind === 'sleeve') {
+                mN.mesh.scale.set(1, 1, step.nextSideSign * sleeveDepthN);
+              }
+              mN.mat.uniforms.uPortalTex.value = prevChildRT.texture;
+              mN.mat.uniforms.uRimStrength.value = mN.baseRimStrength * rimFadeN;
+              vpVec.set(destRT.width, destRT.height);
+              mN.mesh.visible = true;
+            }
+          }
+
           this.portalCam.fov = fov;
           this.portalCam.aspect = aspect;
-          this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
-          this.portalCam.far = 175;
+          this.portalCam.near = Math.abs(step.signed) < 0.25 ? 0.008 : 0.05;
+          this.portalCam.far = 220;
           this.portalCam.updateProjectionMatrix();
-          setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
-          _projScreen.multiplyMatrices(this.portalCam.projectionMatrix, this.portalCam.matrixWorldInverse);
-          _frustum.setFromProjectionMatrix(_projScreen);
+          setCameraFromBasis(this.portalCam, step.virt.pos, step.virt.R, step.virt.U, step.virt.B);
+          applyObliqueNearPlane(this.portalCam, step.virt.exitPoint, step.virt.exitNormal);
 
-          const virtFwd = virt.B.clone().negate();
-          const exitPartnerIds = new Set<string>();
-          for (const m of pass.members) {
-            exitPartnerIds.add(m.fp.id);
-            const pid = findPairedPartnerId(m.fp.id);
-            if (pid) exitPartnerIds.add(pid);
-          }
+          const showAvHere = k === 0
+            ? thirdPerson && (
+                pass.members.some((m) => m.fp.id === showAvatarInPortalId) ||
+                (showAvatarInPortalId === null && step.targetSheet === avatarSheet && !inSphereAvatar)
+              )
+            : thirdPerson && step.targetSheet === avatarSheet && !inSphereAvatar && step.virt.pos.distanceTo(avatarPos) > 1.2;
+          this.extAvatar.group.visible = showAvHere;
+          this.applyLookAndSheet(lookId, step.targetSheet);
+          this.skyMesh.position.copy(step.virt.pos);
+          for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(step.virt.pos);
 
-          let bestNext: FlatPortalSpec | null = null;
-          let bestNextScore = Infinity;
-          for (const cand of this.flatPortals) {
-            if (!cand.active || exitPartnerIds.has(cand.id)) continue;
-            if (!cand.twoSided && _v0.subVectors(virt.pos, cand.center).dot(cand.normal) <= 0.005) continue;
-            // Must lie strictly on the destination side of the current portal's exit plane
-            const aheadOfExit = _v0.subVectors(cand.center, virt.exitPoint).dot(virt.exitNormal);
-            if (aheadOfExit < 0.5) continue;
-            const toC = _v1.subVectors(cand.center, virt.pos);
-            const d2 = toC.length();
-            if (d2 >= 28 || d2 < 0.2) continue;
-            toC.multiplyScalar(1 / d2);
-            const align2 = toC.dot(virtFwd);
-            const face2 = Math.abs(toC.dot(cand.normal));
-            if (align2 < 0.50 || face2 < 0.35) continue;
-            _sphere.set(cand.center, cand.radius + 0.45);
-            if (!_frustum.intersectsSphere(_sphere)) continue;
-            const score2 = d2 / (align2 * face2);
-            if (score2 < bestNextScore) {
-              bestNextScore = score2;
-              bestNext = cand;
-            }
-          }
-
-          if (bestNext) {
-            const signed2 = _v0.subVectors(virt.pos, bestNext.center).dot(bestNext.normal);
-            const sideSign2: 1 | -1 = signed2 > 1e-5
-              ? 1
-              : signed2 < -1e-5
-                ? -1
-                : (virtFwd.dot(bestNext.normal) <= 0 ? 1 : -1);
-            const virt2 = bestNext.computeVirtual(virt.pos, virt.R, virt.U, virt.B, sideSign2);
-
-            this.portalCam.fov = fov;
-            this.portalCam.aspect = aspect;
-            this.portalCam.near = Math.abs(signed2) < 0.25 ? 0.008 : 0.05;
-            this.portalCam.far = 175;
-            this.portalCam.updateProjectionMatrix();
-            setCameraFromBasis(this.portalCam, virt2.pos, virt2.R, virt2.U, virt2.B);
-            applyObliqueNearPlane(this.portalCam, virt2.exitPoint, virt2.exitNormal);
-
-            for (const other of this.flatPortals) other.mesh.visible = false;
-            this.extAvatar.group.visible = false;
-            this.applyLookAndSheet(lookId, bestNext.targetSheet);
-            this.skyMesh.position.copy(virt2.pos);
-
-            this.renderer.setRenderTarget(this.throatFarRT);
-            this.renderer.clear();
-            this.renderer.render(this.extScene, this.portalCam);
-
-            const d2Members = bestNext.renderGroup
-              ? this.flatPortals.filter((p) => p.active && p.renderGroup === bestNext!.renderGroup)
-              : [bestNext];
-            const absS2 = Math.abs(signed2);
-            const closeT2 = Math.max(0, Math.min(1, (0.65 - absS2) / 0.55));
-            const sleeveDepth2 = 0.002 + closeT2 * 0.28;
-            const rimFade2 = Math.max(0, Math.min(1, (absS2 - 0.18) / 0.72));
-            for (const m2 of d2Members) {
-              const vpVec = m2.mat.uniforms.uViewport.value as THREE.Vector2;
-              depth2Restore.push({
-                fp: m2,
-                pos: m2.mesh.position.clone(),
-                scale: m2.mesh.scale.clone(),
-                rim: m2.mat.uniforms.uRimStrength.value as number,
-                tex: m2.mat.uniforms.uPortalTex.value as THREE.Texture,
-                vpX: vpVec.x,
-                vpY: vpVec.y,
-              });
-              m2.mesh.position.copy(m2.center);
-              if (m2.geomKind === 'sleeve') {
-                m2.mesh.scale.set(1, 1, sideSign2 * sleeveDepth2);
-              }
-              m2.mat.uniforms.uPortalTex.value = this.throatFarRT.texture;
-              m2.mat.uniforms.uRimStrength.value = m2.baseRimStrength * rimFade2;
-              vpVec.set(rt.width, rt.height);
-            }
-          }
+          this.renderer.setRenderTarget(destRT);
+          this.renderer.clear();
+          this.renderer.render(this.extScene, this.portalCam);
+          prevChildRT = destRT;
         }
 
-        this.portalCam.fov = fov;
-        this.portalCam.aspect = aspect;
-        this.portalCam.near = Math.abs(signed) < 0.25 ? 0.008 : 0.05;
-        this.portalCam.far = 175;
-        this.portalCam.updateProjectionMatrix();
-        setCameraFromBasis(this.portalCam, virt.pos, virt.R, virt.U, virt.B);
-        applyObliqueNearPlane(this.portalCam, virt.exitPoint, virt.exitNormal);
-
-        for (const other of this.flatPortals) other.mesh.visible = false;
-        for (const d2 of depth2Restore) d2.fp.mesh.visible = true;
-        const showAvHere = thirdPerson && (
-          pass.members.some((m) => m.fp.id === showAvatarInPortalId) ||
-          (showAvatarInPortalId === null && fp.targetSheet === avatarSheet && !inSphereAvatar)
-        );
-        this.extAvatar.group.visible = showAvHere;
-        this.applyLookAndSheet(lookId, fp.targetSheet);
-        this.skyMesh.position.copy(virt.pos);
-        for (const sp of this.spherePortals) sp.mat.uniforms.uCamPos.value.copy(virt.pos);
-
-        this.renderer.setRenderTarget(rt);
-        this.renderer.clear();
-        this.renderer.render(this.extScene, this.portalCam);
-
-        for (const d2 of depth2Restore) {
-          d2.fp.mesh.visible = false;
-          d2.fp.mesh.position.copy(d2.pos);
-          d2.fp.mesh.scale.copy(d2.scale);
-          d2.fp.mat.uniforms.uRimStrength.value = d2.rim;
-          d2.fp.mat.uniforms.uPortalTex.value = d2.tex;
-          (d2.fp.mat.uniforms.uViewport.value as THREE.Vector2).set(d2.vpX, d2.vpY);
+        for (const [mSaved, prev] of savedMap.entries()) {
+          mSaved.mesh.visible = false;
+          mSaved.mesh.position.copy(prev.pos);
+          mSaved.mesh.scale.copy(prev.scale);
+          mSaved.mat.uniforms.uRimStrength.value = prev.rim;
+          mSaved.mat.uniforms.uPortalTex.value = prev.tex;
+          (mSaved.mat.uniforms.uViewport.value as THREE.Vector2).set(prev.vpX, prev.vpY);
         }
 
         for (const m of pass.members) {

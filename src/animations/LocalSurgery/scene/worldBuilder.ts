@@ -863,8 +863,9 @@ export function buildQuarterTurnWorld(
   const span = H * 2;
   const len = HZ * 2;
 
-  const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2a66bf, roughness: 0.38, metalness: 0.14 });
-  const ochreWarm = new THREE.MeshStandardMaterial({ color: 0xc88832, roughness: 0.44, metalness: 0.16 });
+  const cobaltBright = new THREE.MeshStandardMaterial({ color: 0x2662ba, roughness: 0.76, metalness: 0.05 });
+  const emeraldMatte = new THREE.MeshStandardMaterial({ color: 0x217a64, roughness: 0.76, metalness: 0.05 });
+  const ochreWarm = new THREE.MeshStandardMaterial({ color: 0xc88832, roughness: 0.76, metalness: 0.05 });
   const skyGlass = new THREE.MeshStandardMaterial({
     color: 0xd8f1ff,
     emissive: 0x7cb8e4,
@@ -875,8 +876,8 @@ export function buildQuarterTurnWorld(
     opacity: 0.34,
     side: THREE.DoubleSide,
   });
-  const extraMaterials: THREE.Material[] = [cobaltBright, ochreWarm, skyGlass];
-  const deckMats = [mats.terracotta, cobaltBright, mats.jadeStone, ochreWarm];
+  const extraMaterials: THREE.Material[] = [cobaltBright, emeraldMatte, ochreWarm, skyGlass];
+  const deckMats = [mats.terracotta, cobaltBright, emeraldMatte, ochreWarm];
 
   // Even, sunlit basilica-courtyard illumination across the whole 16.8m × 32m atrium
   for (const lz of [-11, 0, 11]) {
